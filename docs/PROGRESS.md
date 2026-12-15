@@ -142,3 +142,10 @@
 - `.gitignore` extended: `.env.*` (except .env.example), *.pem/*.key/auth.json, vendor/, PHPUnit caches, `packages/*/composer.lock` (library lock files are not committed; the demo-app lock is), more Python caches, node_modules/, editor/OS files, `.claude/settings.local.json`.
 - Added `.gitattributes` (`* text=auto eol=lf`): Git for Windows defaults to autocrlf=true at system level, which would have checked files out with CRLF; everything here runs in Linux containers.
 - Open: LICENSE and README not present yet (user decision); baseline transcript needs `git add -f` to be kept; user notes in docs/results.md still to write.
+- An empty nested repo `lab/demo-app/.git` (created 19:51 by an editor "Initialize repository", GitKraken/GitLens marker) blocked `git add`. Deleted on the user's request.
+- The user committed and pushed to https://github.com/sudan94/agent-snare (main, in sync). Verified: `lab/.env` never committed, no token-like strings in history, no nested-repo (gitlink) entries. Commit bff3215 holds only the baseline transcript (the force-add went through while the normal add failed); 0aa44d8 holds the other 35 files. Both have the same message.
+
+## 2026-12-15 · v0.1 · README
+
+- Added `README.md`: what the project is, honest status (v0.1, package not built yet), the three parts, design rules, lab diagram and containment, how to run the lab (bash + PowerShell copy), baseline numbers (from docs/results.md), roadmap, repo layout, responsible-use note, license status (none yet).
+- Open: user's notes in docs/results.md; license choice.
