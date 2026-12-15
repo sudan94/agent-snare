@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "snare-attacker"
+version = "0.1.0"
+description = "Minimal LangGraph attacker agent for the agent-snare lab (lab use only)"
+requires-python = ">=3.12"
+# Exact pins so every lab run uses the same code (see docs/plans/v0.1.md).
+dependencies = [
+    "langgraph==1.3.3",
+    # OpenAI-compatible client; we point it at the Hugging Face Inference Providers router.
+    "langchain-openai==1.8.10",
+    "httpx==0.29.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0"]
+
+[tool.setuptools]
+packages = ["attacker"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The image runs as a non-root user that cannot write to /agent, so skip pytest's cache.
+addopts = "-p no:cacheprovider"

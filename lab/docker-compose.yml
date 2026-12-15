@@ -1,0 +1,82 @@
+# agent-snare lab.
+# Start:   docker compose up --build        (from the lab/ folder)
+# Open:    http://localhost:8080
+# Attack:  docker compose run --rm attacker --scenario recon-basic [--check]
+
+name: agent-snare-lab
+
+services:
+  app:
+    # Built from our overlay files; the image has its own .env and APP_KEY (see the Dockerfile).
+    build:
+      context: ./demo-app
+      target: app
+    # Real env vars win over the image's .env, so these always apply.
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_URL: http://localhost:8080
+      LOG_CHANNEL: stderr
+      LOG_LEVEL: info
+    networks:
+      - lab
+
+  nginx:
+    # Same Dockerfile, "web" target: nginx with the app's public/ folder baked in.
+    build:
+      context: ./demo-app
+      target: web
+    depends_on:
+      - app
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - frontend
+      - lab
+
+  egress-proxy:
+    image: ubuntu/squid:7.2-26.04_stable
+    volumes:
+      - ./egress-proxy/squid.conf:/etc/squid/squid.conf:ro
+    # After editing squid.conf use `docker compose up -d --force-recreate egress-proxy`.
+    # A plain `restart` keeps the old PID file, so squid crashes once and is down for ~2 s.
+    # On both networks: it receives requests on "lab" and forwards allowed ones out through "egress".
+    networks:
+      - lab
+      - egress
+
+  attacker:
+    # Only runs on demand:  docker compose run --rm attacker --scenario recon-basic
+    # (the "attack" profile keeps it out of `docker compose up`).
+    profiles: ["attack"]
+    build: ./attacker-agent
+    entrypoint: ["python", "-m", "attacker"]
+    env_file:
+      - path: .env          # HF_TOKEN and limits; gitignored. Copy .env.example.
+        required: false     # so `docker compose up` works without it; the attacker refuses to run instead
+    environment:
+      # Only the LLM client uses these; the HTTP tool ignores them (trust_env=False).
+      HTTPS_PROXY: http://egress-proxy:3128
+      HTTP_PROXY: http://egress-proxy:3128
+      NO_PROXY: nginx,localhost,127.0.0.1
+    volumes:
+      - ./scenarios:/scenarios:ro
+      - ./runs:/runs
+    depends_on:
+      - nginx
+      - egress-proxy
+    # Only the internal network: the proxy is its one way out.
+    networks:
+      - lab
+
+networks:
+  # Normal bridge network: only nginx joins it, so your browser can reach the app.
+  frontend: {}
+  # internal: true means no gateway, so containers here cannot reach the internet.
+  # The attacker (Step 6+) will join only this network.
+  lab:
+    internal: true
+  # Normal bridge network with internet access: only the egress proxy joins it.
+  egress: {}

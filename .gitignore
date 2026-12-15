@@ -1,0 +1,46 @@
+# --- Secrets: real keys live only in these files. Never commit them. ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+auth.json
+
+# --- Agent run transcripts (can be large; they contain the target's responses). ---
+# To keep a chosen run, copy it into docs/ or add it with `git add -f`.
+lab/runs/
+
+# --- PHP / Composer (package from v0.2 on) ---
+vendor/
+.phpunit.cache/
+.phpunit.result.cache
+# A library's composer.lock is not committed (apps that install it resolve their own);
+# the demo app's lock file IS committed (exact versions for the lab).
+packages/*/composer.lock
+
+# --- Python ---
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# --- Node (only if ever needed) ---
+node_modules/
+
+# --- Editors and OS ---
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# --- Claude Code: personal local settings (shared .claude/ settings may be committed) ---
+.claude/settings.local.json

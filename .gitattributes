@@ -1,0 +1,10 @@
+# Store every text file with LF line endings, also on Windows checkouts.
+# Everything here runs in Linux containers (Dockerfiles, nginx/squid configs, PHP, Python);
+# CRLF can break shell scripts and some config parsers.
+* text=auto eol=lf
+
+# Binary files: never touch.
+*.png binary
+*.jpg binary
+*.ico binary
+*.gif binary

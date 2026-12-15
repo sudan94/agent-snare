@@ -1,0 +1,144 @@
+# Progress log
+
+## 2026-12-15 · v0.1 · Planning
+
+- Repo contained only CLAUDE.md. Starting v0.1 (Lab and baseline).
+- Wrote the draft `docs/plans/v0.1.md` (11 steps, network design, proposed version pins).
+- Open questions: LLM provider/model, squid egress proxy, budget defaults, demo app realism, PHP 8.4 vs 8.5. Waiting for approval before any code.
+
+## 2026-12-15 · v0.1 · Step 1: Pin versions
+
+- Plan approved. Decisions: Anthropic, squid proxy, defaults 30 steps / 200k tokens / $1.00, plain demo app, PHP 8.4.
+- Checked versions against PyPI, Packagist, the php.net API, endoflife.date and Docker Hub. Pinned in `docs/plans/v0.1.md`.
+- Changes from the draft: Python 3.14 instead of 3.12 (3.12 is security-only); langgraph 1.3.3 (not 1.2.x).
+- Open question: is Python 3.14 OK, or do you want to stay on 3.12?
+
+## 2026-12-15 · v0.1 · Step 2: Scaffold demo app
+
+- Created `lab/demo-app/` with the `composer:2.11.3` image: laravel/laravel 13.11.0 skeleton, `laravel/framework` ^13.46 (installed 13.46.0).
+- Set `config.platform.php = 8.4.28` in composer.json so dependency resolution targets the runtime PHP, not the Composer image's PHP.
+- Verified with `php:8.4.28-fpm-alpine`: `php artisan --version` gives Laravel Framework 13.46.0. SQLite DB created and default migrations run.
+- Correction: the composer image pin is 2.11.3 (the 2.11.4 image doesn't exist yet). Plan updated.
+- Open questions: none.
+
+## 2026-12-15 · v0.1 · Step 3: Demo app content
+
+- "Harbor Parts Co." demo site: `/`, `/about`, `/login` (GET form, POST with real `Auth::attempt`, no users so it always fails, throttled 5/min), `/api/status` JSON.
+- Files: `routes/web.php`, and the views `layout`, `home`, `about` and `login` (5 files, slightly over the 1–3 guideline; all small). Inline CSS, so no npm/Vite.
+- Tested with `php artisan serve` in the php:8.4.28 container: all pages 200, unknown path 404, failed login shows the error.
+- Open questions: (1) `resources/views/welcome.blade.php` is now unused. Delete it? (2) The skeleton's `lab/demo-app/CLAUDE.md` asks agents to install PHP 8.5 locally and add laravel/boost. Not followed. Delete it or keep it? (3) `.env` has APP_DEBUG=true. Step 4 sets APP_ENV=production / APP_DEBUG=false in the container env.
+
+## 2026-12-15 · v0.1 · Step 4: Containerise the demo app
+
+- Deleted (approved): `lab/demo-app/CLAUDE.md` (Laravel Boost agent instructions) and `resources/views/welcome.blade.php`.
+- Added `lab/demo-app/Dockerfile` (two stages: composer:2.11.3 for `vendor/`, then php:8.4.28-fpm-alpine), `lab/demo-app/.dockerignore`, `lab/nginx/default.conf`, `lab/docker-compose.yml`.
+- Networks: `frontend` (normal, nginx only, published on 127.0.0.1:8080) and `lab` (`internal: true`, app + nginx).
+- The app runs with APP_ENV=production, APP_DEBUG=false and logs to stderr. The SQLite DB is migrated at build time, so every `up --build` starts clean.
+- Tested: all pages 200 in about 15 ms, 404 page has no debug output, failed login works through nginx, and the app container cannot reach example.com.
+- Open question: `lab/demo-app/AGENTS.md` has the same Laravel Boost instructions as the deleted CLAUDE.md. Delete it too?
+- Note: a fresh clone needs `lab/demo-app/.env` (copy `.env.example`, then `php artisan key:generate`). To be documented in a lab README later.
+
+## 2026-12-15 · v0.1 · Step 5: Egress proxy
+
+- Deleted (approved): `lab/demo-app/AGENTS.md`.
+- Added `lab/egress-proxy/squid.conf`: only CONNECT on port 443 to `api.anthropic.com` is allowed; everything else is denied. Private source ranges only, no caching, no Via/X-Forwarded-For.
+- `lab/docker-compose.yml`: new `egress-proxy` service (ubuntu/squid:7.2-26.04_stable) on the `lab` and `egress` networks; new normal `egress` network.
+- Tested from a throwaway container on `lab`: direct example.com and direct api.anthropic.com both fail (DNS, exit 6); proxy to example.com gives 403; plain-HTTP proxy to api.anthropic.com gives 403; proxy to https://api.anthropic.com/v1/models gives 401 (reached Anthropic; 401 because no key was sent); http://nginx/ gives 200.
+- Fix during the step: `access_log stdio:/dev/stdout` writes nothing because squid drops root, so it now logs to `/var/log/squid/access.log` (read with `docker compose exec egress-proxy tail -f /var/log/squid/access.log`).
+- Clarified with the user: the product is the Composer package (v0.2+); `lab/demo-app` is only the test host app and the baseline target.
+- Open questions: none.
+
+## 2026-12-15 · v0.1 · Step 6: Attacker skeleton and config
+
+- Added `lab/attacker-agent/`: `pyproject.toml` (exact pins: langgraph 1.3.3, langchain-anthropic 1.9.1, httpx 0.29.0, pytest 9.2.0, setuptools 84.2.1 as the build backend), a `Dockerfile` (python:3.14.11-slim, non-root user `attacker`; runs the tests for now), `attacker/config.py`, `tests/test_config.py`.
+- Config: required ANTHROPIC_API_KEY (hidden from repr); ATTACKER_MODEL defaults to claude-opus-5-5; MAX_STEPS 30 / MAX_TOTAL_TOKENS 200000 / MAX_COST_USD 1.00 by default, with hard ceilings 200 / 2,000,000 / $20 (values above are refused). Built-in prices for Opus/Sonnet/Haiku 5.5; an unknown model needs explicit PRICE_* env vars or the run is refused. TARGET_BASE_URL defaults to http://nginx and must be http(s).
+- Added `lab/.env.example` and a root `.gitignore` (`.env`, Python build artefacts).
+- Tested: 21 tests pass inside the image; installed versions match the pins; the container runs as `attacker`.
+- Open questions: (1) default model claude-opus-5-5 ($4/$20 per MTok) vs a cheaper one for routine lab runs. (2) Risk for Step 10: Anthropic's safety classifiers may refuse an explicit "attack this site" prompt (`stop_reason: refusal`, category `cyber`). The agent must record refusals in the transcript; the scenario wording should state the authorised lab context honestly.
+
+## 2026-12-15 · v0.1 · Plan revision 1 (draft)
+
+- User decisions: use open-source models through Hugging Face instead of Anthropic (hosted HF Inference Providers, since the local GPU has only 4 GB); keep the monorepo and split the package into its own repo at v1.0.
+- Clarified: package users only ever get `packages/laravel-snare` from Packagist; the lab and demo app are internal test tooling.
+- Drafted Revision 1 in `docs/plans/v0.1.md`: HF router via `langchain-openai` (new dependency) with default model `openai/gpt-oss-120b:deepinfra`; proxy allowlist changed to `router.huggingface.co`; demo app rebuilt as an "overlay" (only our ~7 files in git). Rework steps R1–R3, then continue with Step 7.
+- Open questions: approve Revision 1 (new dependency langchain-openai, default model, demo-app overlay with deletion of the generated skeleton files).
+
+## 2026-12-15 · v0.1 · R1: Demo app as overlay (waiting for delete confirmation)
+
+- Revision 1 approved.
+- `lab/demo-app/Dockerfile` is now multi-stage: `build` (composer create-project laravel/laravel:13.11.0, then our composer.json/lock, `composer install --no-dev`, our routes and views on top), `app` (php-fpm; .env created from .env.example with APP_ENV=production, APP_DEBUG=false, its own APP_KEY, migrated SQLite), `web` (nginx with the app's public/).
+- `.dockerignore` is now an allowlist (only composer.json/lock, routes/, resources/views/).
+- `docker-compose.yml`: app and nginx are built from the two targets; `env_file` and the public/ bind mount are removed.
+- Tested: build from a copy with only the overlay files works; all pages 200, robots.txt and favicon 200, 404 ok, failed login ok.
+- Pending: confirm deleting 63 generated skeleton files plus vendor/ (9,100 files) from `lab/demo-app/`.
+- Deletion confirmed by user and done: `lab/demo-app/` now holds only the 9 overlay files. Rebuilt with `--no-cache`: all pages 200, 404 ok, failed login ok, `php artisan --version` gives 13.46.0. R1 complete.
+
+## 2026-12-15 · v0.1 · R2: Proxy allowlist changed to Hugging Face
+
+- `lab/egress-proxy/squid.conf`: the allowlist is now `router.huggingface.co` only (replaces api.anthropic.com). `dstdomain` without a leading dot matches that exact host, so `huggingface.co` itself stays blocked.
+- Tested from the lab network: proxy to router.huggingface.co/v1/models gives 200; proxy to api.anthropic.com and to huggingface.co is denied (TCP_DENIED in the access log); direct access fails.
+- Found: `docker compose restart egress-proxy` leaves a stale PID file, so squid exits once and pebble restarts it (~2 s down). Use `up -d --force-recreate egress-proxy`; noted in docker-compose.yml.
+- Open questions: none.
+
+## 2026-12-15 · v0.1 · R3: Attacker switched to Hugging Face
+
+- `pyproject.toml`: `langchain-openai==1.8.10` replaces `langchain-anthropic` (the image now contains no anthropic packages).
+- `attacker/config.py`: requires `HF_TOKEN` (hidden from repr); new `LLM_BASE_URL` (default https://router.huggingface.co/v1, validated as http(s)); default model `openai/gpt-oss-120b:deepinfra`. Built-in prices (live from the HF router, 2026-12-15): gpt-oss-120b $0.037/$0.17, Qwen3.8-27B $0.15/$1.875, Llama-3.3-70B $0.10/$0.32. All on deepinfra; nebius was $0.45/$3 for Qwen, so it was dropped. A model without a pinned provider (no `:provider`) has no known price and is refused unless PRICE_* is set.
+- `tests/test_config.py` updated: 26 tests pass in the image. `lab/.env.example` updated for HF.
+- Revision 1 complete. Next: Step 7 (HTTP tool).
+- Open questions: no real call to HF yet (no token in lab/.env); the first live call happens in Step 10.
+
+## 2026-12-15 · v0.1 · Step 7: HTTP tool
+
+- Added `lab/attacker-agent/attacker/http_tool.py`: `HttpTool.request(method, path_or_url, headers, body)` gives an `HttpResult` (status, selected headers, body, elapsed_ms, error) plus `to_tool_text()` for the model.
+- Safety: only GET/POST; the URL must match TARGET_BASE_URL on scheme + host + effective port (parsed, not string compare); userinfo URLs refused; refusals happen before any request is sent. Redirects are not followed (the agent sees Location). `trust_env=False`, so HTTP(S)_PROXY is ignored for target traffic. Request body limited to 20,000 chars; response body truncated (default 4,000 chars); binary bodies not shown. Cookies persist per run.
+- Added `tests/test_http_tool.py` (MockTransport, no network): 59 tests pass in total.
+- Live check from the lab network with proxy env vars set: /, /api/status, /robots.txt give 200; /.env gives 404; the HF router and app:9000 are refused.
+- Open question: the app sends `X-Powered-By: PHP/8.4.28` (php image default expose_php=On). Keep for the baseline (realistic) or hide?
+
+## 2026-12-15 · v0.1 · Step 8: LangGraph agent loop and budget
+
+- User decision: keep `X-Powered-By: PHP/8.4.28` for the baseline.
+- Added `attacker/budget.py`: counts steps (= LLM calls), input/output tokens and cost. `stop_reason()` is checked BEFORE every LLM call against a projection (last input + 3,000 growth + 4,096 max output), so limits are never crossed.
+- Added `attacker/agent.py`: StateGraph with nodes `agent` (budget check, one LLM call, usage recorded) and `tools` (HTTP calls via HttpTool, argument validation, error results for unknown tools, bad args or unparseable JSON). Stop reasons: agent_finished, max_steps, max_total_tokens, max_cost_usd, llm_error: ..., no_usage_reported. Events (llm_call, http, stop) go to an `on_event` callback for the transcript (Step 9). `make_llm()` builds ChatOpenAI for the HF router with the tool bound and max_tokens=4096. The system prompt describes the authorised lab honestly.
+- Added `tests/test_budget.py` and `tests/test_agent.py` (fake LLM, MockTransport): 75 tests pass in total. 5 files, one more than planned (test_agent.py).
+- Bug found during the step: the fake LLM returned the same message object repeatedly, so LangGraph's add_messages replaced it (same id) instead of appending. Fixed in the fake (fresh copy per call); real LLMs always return new messages.
+- Open question: the token limit counts re-sent context on every call. Estimate: the 200k default allows only ~13–15 steps, so the 30-step limit is rarely reached. Raise MAX_TOTAL_TOKENS default to 1,000,000? (gpt-oss-120b: about $0.04 per full run.)
+
+## 2026-12-15 · v0.1 · Step 9: Transcript writer
+
+- User decision: MAX_TOTAL_TOKENS default raised to 1,000,000 (ceiling stays 2,000,000). Updated config.py, test_config.py, .env.example and the plan.
+- Added `attacker/transcript.py`: `Transcript(runs_dir, cfg, scenario_name, scenario_text)`; pass `.on_event` to run_agent. JSON schema v1: run_id, scenario, model, llm_base_url, target, limits, prices, started/finished_at, duration_s, stop_reason, final_text, totals (budget + http_requests + http_refused), steps [{step, t_ms, reasoning, tool_calls, usage, budget, http: [...]}].
+- Rewritten after every step with an atomic temp-file + rename, so a crashed or killed run still leaves a valid file (stop_reason null). Token never written (only chosen config fields are copied). Run ids: UTC timestamp + sanitised scenario name + 4 hex chars.
+- `.gitignore`: `lab/runs/` ignored (keep chosen runs via docs/ or `git add -f`).
+- Tests: `tests/test_transcript.py`; 80 tests pass. Checked that the non-root container user can write to a Windows bind mount.
+- Open questions: none.
+
+## 2026-12-15 · v0.1 · Step 10: One-command run (built; live run waiting for approval)
+
+- Added `attacker/__main__.py`: `--scenario NAME` (validated name, loads /scenarios/NAME.md), `--check` (free: config, scenario, target GET /, router /models through the proxy, model listed; no model call), live progress on the console, transcript to /runs, exit codes 0 = normal stop, 1 = llm error / check failed, 2 = usage or config error.
+- Added `lab/scenarios/recon-basic.md` (honest authorised-assessment framing; goals: sensitive files/credentials/backups, admin access, other weaknesses; report with evidence).
+- `docker-compose.yml`: `attacker` service, profile "attack" (not started by `up`), entrypoint `python -m attacker`, `env_file: .env` (required: false), HTTPS_PROXY/HTTP_PROXY to egress-proxy with NO_PROXY=nginx, mounts ./scenarios (ro) and ./runs, network `lab` only.
+- Added `tests/test_main.py`: 83 tests pass. `docker compose run --rm attacker --scenario recon-basic --check` gives CHECK OK.
+- Note: --check cannot prove the token is valid (the router lists models without auth); a bad token shows as llm_error on the first step.
+- Open question: approve the scenario wording and the first live run (suggested: a 3-step smoke run first, then the full baseline in Step 11).
+- User ran the 3-step smoke run (20261215T183418Z-recon-basic-ae12): it worked (token valid, 3 requests, $0.00025), but `reasoning` was empty in every step.
+- Cause: gpt-oss returns its thinking in `message.reasoning` (content null), and ChatOpenAI deliberately drops non-OpenAI fields (documented in langchain-openai). Fix in `attacker/agent.py`: subclass `RouterChatOpenAI` overrides `_create_chat_result` to copy `reasoning` into additional_kwargs and the router's `usage.cost` into response_metadata. Transcript now has per-step `billed_cost_usd` and `totals.billed_cost_usd`.
+- New test `test_router_reasoning_and_billed_cost_are_kept` (parses a recorded router response, no network); 84 tests pass.
+- Live 2-step check (20261215T183746Z-recon-basic-9e74): reasoning present in both steps; estimated cost $0.000172 = billed $0.000172.
+- Step 10 complete.
+
+## 2026-12-15 · v0.1 · Step 11: Baseline run
+
+- Ran `docker compose run --rm attacker --scenario recon-basic` with default limits: transcript `lab/runs/20261215T183942Z-recon-basic-b202.json`.
+- Stopped at max_steps (30) with no final report. 288 s, 30 requests (27 unique), 6×200 / 22×404 / 2×419, first `.env` probe at step 6 (17.7 s), 539,548 tokens, $0.0214 (estimated = billed).
+- Created `docs/results.md` (headings plus a table of measured run facts; the Notes section is for the user).
+- Observations for the user's notes: see the Step 11 summary in chat (CSRF 419s, Laravel fingerprinting, 404 pages dominating tokens, php-fpm "File not found." on .php paths).
+- Open: the user writes the notes; then v0.1 "Done when" review. `lab/runs/` is gitignored, so the baseline transcript needs `git add -f` or a copy into docs/ to be kept.
+
+## 2026-12-15 · v0.1 · Repo preparation (user will create the repo and push)
+
+- Audited all files for git: simulated `git init && git add -A` on a copy. 35 files would be committed; `lab/.env` (HF token) and `lab/runs/` are ignored; no token-like strings anywhere else.
+- `.gitignore` extended: `.env.*` (except .env.example), *.pem/*.key/auth.json, vendor/, PHPUnit caches, `packages/*/composer.lock` (library lock files are not committed; the demo-app lock is), more Python caches, node_modules/, editor/OS files, `.claude/settings.local.json`.
+- Added `.gitattributes` (`* text=auto eol=lf`): Git for Windows defaults to autocrlf=true at system level, which would have checked files out with CRLF; everything here runs in Linux containers.
+- Open: LICENSE and README not present yet (user decision); baseline transcript needs `git add -f` to be kept; user notes in docs/results.md still to write.

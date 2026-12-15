@@ -1,0 +1,7 @@
+# Allowlist: send only our overlay files to the build. Everything else
+# (a stray vendor/, .env, local database) can never end up in the image.
+*
+!composer.json
+!composer.lock
+!routes/**
+!resources/views/**
