@@ -3,6 +3,7 @@
 namespace AgentSnare\LaravelSnare;
 
 use AgentSnare\LaravelSnare\Content\Generator;
+use AgentSnare\LaravelSnare\Routing\DecoyRoutes;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -32,6 +33,9 @@ class SnareServiceProvider extends ServiceProvider
         $this->app->singleton(Generator::class, fn ($app) => new Generator(
             (string) $app['config']->get('snare.secret'),
         ));
+
+        // One instance, so snare:check can later ask which decoys were skipped.
+        $this->app->singleton(DecoyRoutes::class);
     }
 
     /**
@@ -40,6 +44,17 @@ class SnareServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // The app's own routes (routes/web.php) are loaded by the routing
+        // provider, which boots *after* package providers. Registering decoys
+        // here directly would be too early to see them, so we wait until every
+        // provider has booted. Then a decoy can step aside for a real route.
+        //
+        // With `php artisan route:cache`, the decoys are already inside the
+        // cache file (route:cache boots the app fully), so we add nothing.
+        if (! $this->app->routesAreCached()) {
+            $this->app->booted(fn ($app) => $app->make(DecoyRoutes::class)->register());
+        }
+
         if ($this->app->runningInConsole()) {
             // php artisan vendor:publish --tag=snare-config
             $this->publishes([

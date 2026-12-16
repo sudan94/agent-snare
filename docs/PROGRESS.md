@@ -188,3 +188,25 @@
 - Verified: PHP generator output == Python reference output for all vectors (run with local PHP 8.2, outside Laravel).
 - Docker engine returned HTTP 500 for a while; fixed by quitting and restarting Docker Desktop.
 - Tests: 27 pass (854 assertions) on Laravel 13 and on Laravel 12.
+
+## 2026-12-16 · v0.2 · Step 4: decoy content
+
+- Added `src/Decoys/FakeSite.php`: the invented company behind all decoys (name, domain, APP_KEY, DB/Redis/mail hosts and passwords), generated from the fixed scope `@site` so all decoys agree. Holds the word lists (must be mirrored in Python).
+- Added `src/Decoys/EnvFile.php` (Laravel 13 `.env.example` shape), `SqlDump.php` (mysqldump of `users`, 8–15 rows), `ConfigBackup.php` (config/database.php with hard-coded values).
+- Safety: every host ends in `.internal`, every IP is in 10.0.0.0/8; third-party credentials (AWS etc.) left empty, so a fooled agent never sends traffic to a real third party.
+- Realism: fake bcrypt hashes respect bcrypt's restricted last salt/hash characters; PHP's `password_get_info`/`crypt` accept them as canonical bcrypt cost 12.
+- `tests/DecoyContentTest.php` (9 tests): reference values from the Python mirror, determinism, same story across decoys, .env parses with phpdotenv, config backup is valid PHP (parsed, never executed), dump rows, no real config value leaks, all hosts internal/private, no DB queries and no file changes while rendering.
+- Spec: added the `@site` scope, reference values and the host safety rule to `docs/decoy-content-spec.md`.
+- Change from plan: 5 files instead of 4 (FakeSite added for the shared story). "Fake names" helper from Step 3 lives here as word lists.
+- Tests: 36 pass (950 assertions) on Laravel 13 and 12.
+
+## 2026-12-16 · v0.2 · Step 5: decoy routes + controller
+
+- Added `src/Routing/DecoyRoutes.php` (registers GET routes for enabled file decoys, named `snare.decoy.<name>`, no middleware group; records `registered()` and `skipped()` with reasons) and `src/Http/DecoyController.php` (invokable, renders via FakeSite, `text/plain; charset=UTF-8`, instant).
+- Provider: `DecoyRoutes` singleton; `boot()` registers decoys in `$app->booted(...)`, because the routing provider (added by `withRouting()` in a `booting` callback) loads routes/web.php after package providers boot. Verified in Laravel's source. Skipped when routes are cached (route:cache already contains the decoys).
+- Change from plan: a `DecoyRoutes` class instead of `routes/decoys.php`, because the conflict check and the skip list need code (snare:check reads the list in Step 9).
+- Conflict rule: any non-fallback app route whose URI matches the decoy path, any HTTP method, wins; wildcard routes like `/{page}` too. `RouteCollection::match()` is not used: it tries the fallback before checking other methods, which hid a POST-only route (found by a failing test).
+- Found: Testbench runs `#[DefineEnvironment]` methods before the class's `defineEnvironment()`, so the class default overwrote attribute settings; solved with a property.
+- `tests/DecoyRoutesTest.php` (14 tests): content per decoy, no cookies, GET/HEAD only, names, no DB queries or file changes, disabled/missing/master switch/no secret/moved path, app routes win (exact, POST-only, wildcard), fallback does not block.
+- Tests: 50 pass on Laravel 13 and 12.
+- Open: `route:cache` behaviour is checked in Step 10 in the demo app (not in Testbench, where caching would write into the shared skeleton).

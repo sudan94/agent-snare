@@ -43,6 +43,23 @@ Every helper below starts reading at the start of the stream. Helpers never shar
 
 Word lists used by `pick` (fake names, hostnames, …) are part of the output too. They live in the decoy code and must be mirrored exactly, in the same order.
 
+## Shared site values (path `@site`)
+
+Values that several decoys share (company name, DB host and password, APP_KEY, …) use the fixed path `@site` instead of a decoy path, so every decoy tells the same story. `@site` cannot clash with a real decoy path, because decoy paths start with `/`.
+
+The labels, ranges and word lists are defined in `packages/laravel-snare/src/Decoys/FakeSite.php` and `SqlDump.php`. A mirror must copy them exactly. Reference values for secret `test-secret`:
+
+| Value | Derivation | Expected |
+|---|---|---|
+| company name | `pick("company.first", COMPANY_FIRST)` + space + `pick("company.second", COMPANY_SECOND)` | `Copperline Works` |
+| DB host | `"10." int("db_host.b",0,255) "." int("db_host.c",0,255) "." int("db_host.d",2,254)` | `10.70.114.197` |
+| DB user | `pick("db_user", DB_USERS)` | `appuser` |
+| DB password | `string("db_password", 24, ALNUM)` | `sts3zl4VQnkuKHaE4s0nAyma` |
+| APP_KEY | `"base64:" + base64("app_key", 32)` | `base64:9EopMPPetcZi2tXzTA8zdckiQ3VweWTPqUwBHR1RjWM=` |
+| user rows in the dump | `int("users.count", 8, 15)` | `9` |
+
+Safety rule for all generated content: every hostname ends in `.internal` (reserved for private use, never resolvable on the internet), and every IP address is in `10.0.0.0/8`. Credentials for real third-party services are never generated.
+
 ## Test vectors
 
 Computed with an independent Python implementation of this spec. The PHP tests (`tests/GeneratorTest.php`) check them, and the Python collector must pass them too.

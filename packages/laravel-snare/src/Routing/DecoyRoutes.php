@@ -1,0 +1,115 @@
+<?php
+
+namespace AgentSnare\LaravelSnare\Routing;
+
+use AgentSnare\LaravelSnare\Decoys\ConfigBackup;
+use AgentSnare\LaravelSnare\Decoys\EnvFile;
+use AgentSnare\LaravelSnare\Decoys\SqlDump;
+use AgentSnare\LaravelSnare\Http\DecoyController;
+use Illuminate\Contracts\Config\Repository as Config;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Router;
+
+/**
+ * Registers the decoy routes and remembers which decoys were skipped and why
+ * (snare:check reports this in Step 9).
+ *
+ * Must run after the app's own routes are loaded, see SnareServiceProvider::boot().
+ */
+final class DecoyRoutes
+{
+    /** Decoy name (config key) => class that renders its content. */
+    public const FILE_DECOYS = [
+        'env_file' => EnvFile::class,
+        'sql_dump' => SqlDump::class,
+        'config_backup' => ConfigBackup::class,
+    ];
+
+    /** @var array<string, string> name => path */
+    private array $registered = [];
+
+    /** @var array<string, string> name => reason */
+    private array $skipped = [];
+
+    public function __construct(
+        private readonly Router $router,
+        private readonly Config $config,
+    ) {
+    }
+
+    public function register(): void
+    {
+        if (! $this->config->get('snare.enabled')) {
+            return;
+        }
+
+        foreach (array_keys(self::FILE_DECOYS) as $name) {
+            $decoy = $this->config->get("snare.decoys.$name");
+
+            // Missing (shallow config merge, see ConfigTest) counts as switched off.
+            if (! is_array($decoy) || ! ($decoy['enabled'] ?? false)) {
+                continue;
+            }
+
+            if (blank($this->config->get('snare.secret'))) {
+                $this->skipped[$name] = 'SNARE_SECRET is not set';
+
+                continue;
+            }
+
+            $path = '/'.ltrim((string) ($decoy['path'] ?? ''), '/');
+            if ($path === '/') {
+                $this->skipped[$name] = 'no path configured';
+
+                continue;
+            }
+
+            if ($owner = $this->appRouteFor($path)) {
+                $this->skipped[$name] = "the app already has a route for this path ($owner)";
+
+                continue;
+            }
+
+            // No middleware group: a static file served by nginx sets no cookies,
+            // so the decoy must not start a session or set XSRF-TOKEN either.
+            $this->router->get($path, DecoyController::class)
+                ->defaults('snare_decoy', $name)
+                ->name("snare.decoy.$name");
+
+            $this->registered[$name] = $path;
+        }
+    }
+
+    /** @return array<string, string> name => path */
+    public function registered(): array
+    {
+        return $this->registered;
+    }
+
+    /** @return array<string, string> name => reason */
+    public function skipped(): array
+    {
+        return $this->skipped;
+    }
+
+    /**
+     * Describes the app route that owns $path, or null if none does.
+     *
+     * Any non-fallback route whose URI matches counts, whatever its HTTP
+     * method: a POST-only /config.php.bak still means the path is the app's.
+     * RouteCollection::match() is not used on purpose: it tries the fallback
+     * route before other methods and would report "free" in that case.
+     */
+    private function appRouteFor(string $path): ?string
+    {
+        $request = Request::create($path, 'GET');
+
+        foreach ($this->router->getRoutes()->getRoutes() as $route) {
+            if (! $route->isFallback && $route->matches($request, includingMethod: false)) {
+                return implode('|', $route->methods()).' /'.ltrim($route->uri(), '/');
+            }
+        }
+
+        return null;
+    }
+}
