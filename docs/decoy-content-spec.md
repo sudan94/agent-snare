@@ -1,0 +1,63 @@
+# Decoy content generator: specification (snare/v1)
+
+Laravel (`packages/laravel-snare/src/Content/Generator.php`) and the Python collector (v0.5) must produce **byte-for-byte identical** decoy values for the same secret, path and label. Inconsistent decoys give a honeypot away. This document is the shared definition. Change the code on both sides together, or bump the version string.
+
+## Inputs
+
+| Input | Type | Meaning |
+|---|---|---|
+| `secret` | byte string | `SNARE_SECRET`, used as its raw UTF-8 bytes (no base64 decoding, no trimming). Must not be empty. |
+| `path` | UTF-8 string | The decoy path exactly as configured, for example `/.env`. No normalisation: `/.env` and `/.env/` are different. |
+| `label` | UTF-8 string | Names one field inside a decoy, for example `db_password`. Each field uses its own label. A field that needs several values uses numbered labels (`user.0`, `user.1`). |
+
+`path` and `label` must not contain the byte `0x00`. Implementations reject them.
+
+## The byte stream
+
+For one `(secret, path, label)` there is one endless byte stream, built from 32-byte blocks:
+
+```
+block_i = HMAC-SHA256(key = secret,
+                      msg = "snare/v1" || 0x00 || path || 0x00 || label || 0x00 || uint32_be(i))
+
+stream  = block_0 || block_1 || block_2 || ...       (i = 0, 1, 2, ...)
+```
+
+- `||` is byte concatenation; strings are UTF-8.
+- `uint32_be(i)` is the block counter as 4 bytes, big-endian.
+- The `0x00` separators keep the encoding unambiguous: without them, path `/.en` + label `vapp_key` would hash the same as path `/.env` + label `app_key`.
+- `"snare/v1"` is a domain separator and version. Changing it changes every decoy.
+
+Every helper below starts reading at the start of the stream. Helpers never share a stream position: two calls with the same inputs return the same value.
+
+## Helpers
+
+| Helper | Definition |
+|---|---|
+| `bytes(n)` | The first `n` bytes of the stream. |
+| `hex(n)` | Lowercase hex of `bytes(ceil(n / 2))`, cut to `n` characters. |
+| `base64(n)` | Standard base64 (RFC 4648 alphabet `A–Z a–z 0–9 + /`, with `=` padding) of `bytes(n)`. |
+| `int(min, max)` | `range = max − min + 1`, which must be 1 to 2^32. `limit = floor(2^32 / range) × range`. Read the stream as consecutive big-endian uint32 words `w` (bytes 0–3, 4–7, …). Return `min + (w mod range)` for the first `w < limit`; skip the others (rejection sampling, so no modulo bias). |
+| `pick(list)` | `list[int(0, len(list) − 1)]`. The list must be non-empty, and its order is part of the output. |
+| `string(n, alphabet)` | `alphabet` is 1 to 256 ASCII characters; `size = len(alphabet)`, `limit = floor(256 / size) × size`. Read the stream one byte `b` at a time; for each `b < limit`, append `alphabet[b mod size]`; skip the others. Stop after `n` characters. |
+
+Word lists used by `pick` (fake names, hostnames, …) are part of the output too. They live in the decoy code and must be mirrored exactly, in the same order.
+
+## Test vectors
+
+Computed with an independent Python implementation of this spec. The PHP tests (`tests/GeneratorTest.php`) check them, and the Python collector must pass them too.
+
+Alphabet `ALNUM` = `ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789`.
+
+| secret | path | label | call | expected |
+|---|---|---|---|---|
+| `test-secret` | `/.env` | `app_key` | `bytes(40)` as hex | `4939902fd22ca3f6127c0b85cbb2ec3c806abb3e36342cd60c1c5ede0d7119787a1c76956054787b` |
+| `test-secret` | `/.env` | `db_password` | `hex(31)` | `d2cf2b86e6643ef0612520e8c48fe76` |
+| `test-secret` | `/.env` | `app_key` | `base64(32)` | `STmQL9Iso/YSfAuFy7LsPIBquz42NCzWDBxe3g1xGXg=` |
+| `test-secret` | `/backup.sql` | `die.0` … `die.4` | `int(1, 6)` each | `4, 6, 1, 5, 3` |
+| `test-secret` | `/backup.sql` | `big` | `int(0, 4294967295)` | `3524719545` |
+| `test-secret` | `/config.php.bak` | `password` | `string(20, ALNUM)` | `BNCk4LsDtyJLqpPhXGKF` |
+| `test-secret` | `/config.php.bak` | `short` | `string(8, "abc")` | `baacacac` |
+| `other-secret` | `/.env` | `app_key` | `hex(16)` | `a000bad215c91af7` |
+
+The `bytes(40)` vector covers two blocks (32 + 8 bytes), so it also checks the block counter.

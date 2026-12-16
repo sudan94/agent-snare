@@ -178,3 +178,13 @@
 - Found: Testbench registers providers before `defineEnvironment()`, so config set there overwrites the merge instead of being merged. Tests set the config and call `register()` again to mimic a real app's order.
 - Tests: 6 pass on Laravel 13 and on Laravel 12.
 - Open: none.
+
+## 2026-12-16 · v0.2 · Step 3: content generator
+
+- Added `src/Content/Generator.php`: endless stream `block_i = HMAC-SHA256(secret, "snare/v1" 0x00 path 0x00 label 0x00 uint32_be(i))`; helpers `bytes`, `hex`, `base64`, `int` (rejection sampling over uint32 words), `pick`, `string` (rejection sampling over bytes). Rejects empty secret, NUL in path/label, bad ranges/alphabets.
+- Added `src/Content/MissingSecretException.php`. Provider binds `Generator` as a lazy singleton from `snare.secret` (app boots without a secret; only decoys fail).
+- Added `docs/decoy-content-spec.md` with 8 test vectors computed by an independent Python implementation (scratch only, not in repo); `tests/GeneratorTest.php` checks them plus determinism, input sensitivity (incl. separator boundary), ranges, invalid input and the container binding.
+- Change from plan: the "fake names" helper moved to Step 4, because word lists belong with the decoys (and must be mirrored in Python too).
+- Verified: PHP generator output == Python reference output for all vectors (run with local PHP 8.2, outside Laravel).
+- Docker engine returned HTTP 500 for a while; fixed by quitting and restarting Docker Desktop.
+- Tests: 27 pass (854 assertions) on Laravel 13 and on Laravel 12.

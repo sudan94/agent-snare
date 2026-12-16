@@ -2,6 +2,7 @@
 
 namespace AgentSnare\LaravelSnare;
 
+use AgentSnare\LaravelSnare\Content\Generator;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -18,7 +19,6 @@ class SnareServiceProvider extends ServiceProvider
     /**
      * Bind things into the container. Must not use other services yet,
      * because their providers may not have run.
-     * Step 3 binds the content generator here.
      */
     public function register(): void
     {
@@ -26,6 +26,12 @@ class SnareServiceProvider extends ServiceProvider
         // keys the app sets win, missing top-level keys come from our file.
         // The merge is shallow, see ConfigTest. Skipped when config is cached.
         $this->mergeConfigFrom(self::CONFIG_FILE, 'snare');
+
+        // Lazy: the closure runs the first time something asks for a Generator,
+        // so an app without SNARE_SECRET still boots; only decoys fail.
+        $this->app->singleton(Generator::class, fn ($app) => new Generator(
+            (string) $app['config']->get('snare.secret'),
+        ));
     }
 
     /**
