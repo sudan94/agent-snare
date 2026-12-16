@@ -54,7 +54,7 @@ Skip explaining basics I already know (standard Laravel, PHP, Docker usage). Foc
 
 ## Tech stack
 
-- PHP 8.3+, Laravel (current major; support 11 and newer), PHPUnit or Pest for tests
+- PHP 8.3+, Laravel (current major; support 12 and newer), PHPUnit (with Orchestra Testbench) for tests
 - Python 3.12+, FastAPI, asyncio, Pydantic, pytest
 - PostgreSQL (collector events), Redis (per-session state)
 - nginx as reverse proxy

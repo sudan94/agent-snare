@@ -149,3 +149,32 @@
 
 - Added `README.md`: what the project is, honest status (v0.1, package not built yet), the three parts, design rules, lab diagram and containment, how to run the lab (bash + PowerShell copy), baseline numbers (from docs/results.md), roadmap, repo layout, responsible-use note, license status (none yet).
 - Open: user's notes in docs/results.md; license choice.
+
+## 2026-12-15 · v0.2 · Planning
+
+- User confirmed v0.1 "Done when" is met. (Note: the Notes section in docs/results.md still looked empty on disk; asked the user to check.)
+- Wrote the draft `docs/plans/v0.2.md`: versions (Testbench 10/11, PHPUnit 12/13, php:8.4.28-cli-alpine test image), wiring overview, design decisions (portable HMAC generator with a written spec, decoys isolated from the real app, no shadowing of real routes, afterResponse logging, SNARE=on|off build switch, nginx dotfile variant), 11 steps.
+- Open questions: package name/namespace, Laravel ^12||^13 (11 is out of security support since 2026-03-12), PHPUnit vs Pest, what the fake admin login stores, full vs truncated IPs.
+
+## 2026-12-15 · v0.2 · Plan approved
+
+- Open questions answered: `sudan94/laravel-snare` / `AgentSnare\LaravelSnare\`; Laravel `^12 || ^13`; PHPUnit + Testbench; fake admin stores username + SHA-256 of the password; full IPs (retention in v1.0).
+- `docs/plans/v0.2.md` marked approved, with a Decisions section. CLAUDE.md tech stack line changed to "support 12 and newer" and "PHPUnit (with Orchestra Testbench)".
+- Next: Step 1, the package skeleton.
+- Open: the Notes section of `docs/results.md` still looks empty on disk.
+
+## 2026-12-16 · v0.2 · Step 1: package skeleton
+
+- Added `packages/laravel-snare/`: `composer.json` (sudan94/laravel-snare, PSR-4 `AgentSnare\LaravelSnare\`, auto-discovery via `extra.laravel.providers`, illuminate/support ^12||^13, dev: testbench ^10.14||^11.4, phpunit ^12||^13), empty `src/SnareServiceProvider.php`, `phpunit.xml`, `tests/TestCase.php` (Testbench), `tests/ServiceProviderTest.php`, `Dockerfile.test` (php:8.4.28-cli-alpine + composer 2.11.3 + unzip), `.dockerignore`.
+- Tests: 2 pass on Laravel 13.47.0 / Testbench 11.4.0 / PHPUnit 13.4.8, and on Laravel 12.77.0 / Testbench 10.14.0 / PHPUnit 12.5.49. `composer validate` OK.
+- User said they care more about learning the package than the lab/results; results.md notes dropped as an open item.
+- Open: `license` is "proprietary" until a LICENSE is chosen (v1.0).
+
+## 2026-12-16 · v0.2 · Step 2: config
+
+- Added `packages/laravel-snare/config/snare.php`: `enabled` (SNARE_ENABLED, default true), `secret` (SNARE_SECRET, default null), `decoys` keyed by name (`env_file` /.env, `sql_dump` /backup.sql, `config_backup` /config.php.bak, `admin_login` /admin/login), each with `enabled` + `path`.
+- Provider: `mergeConfigFrom()` in register(), `publishes()` with tag `snare-config` in boot() (console only).
+- `tests/ConfigTest.php`: defaults load, app config wins, merge is shallow (an app-listed `decoys` array replaces ours, so unlisted decoys are missing and must count as off), config is publishable.
+- Found: Testbench registers providers before `defineEnvironment()`, so config set there overwrites the merge instead of being merged. Tests set the config and call `register()` again to mimic a real app's order.
+- Tests: 6 pass on Laravel 13 and on Laravel 12.
+- Open: none.

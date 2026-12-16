@@ -1,0 +1,24 @@
+# Test image for the laravel-snare package.
+# Runs the tests on our pinned PHP 8.4 (the composer image itself ships PHP 8.5).
+#
+#   docker build -f Dockerfile.test -t laravel-snare-test .
+#   docker run --rm laravel-snare-test
+
+FROM php:8.4.28-cli-alpine
+
+# Composer needs unzip (or the zip extension) to unpack downloaded packages.
+RUN apk add --no-cache unzip
+COPY --from=composer:2.11.3 /usr/bin/composer /usr/bin/composer
+
+WORKDIR /pkg
+
+# Dependencies first, so this layer is cached until composer.json changes.
+# A library does not commit composer.lock: apps resolve versions themselves,
+# so we resolve fresh here (newest versions allowed by composer.json).
+COPY composer.json ./
+RUN composer update --no-interaction --no-progress --prefer-dist
+
+COPY . .
+RUN composer dump-autoload --no-interaction
+
+CMD ["vendor/bin/phpunit"]
