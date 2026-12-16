@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "d35c25458754b28b08a5faf19b2b20f8",
+    "content-hash": "c8102a6762c96ac0bb11123fd2b34446",
     "packages": [
         {
             "name": "brick/math",
@@ -3315,6 +3315,61 @@
             },
             "time": "2026-11-14T23:23:20+00:00",
             "published-time": "2026-11-14T23:35:39+00:00"
+        },
+        {
+            "name": "sudan94/laravel-snare",
+            "version": "dev-main",
+            "dist": {
+                "type": "path",
+                "url": "/packages/laravel-snare",
+                "reference": "f0df91f8b7b3b160dae4301bba45f0f035e71006"
+            },
+            "require": {
+                "laravel/framework": "^12.0 || ^13.0",
+                "php": "^8.3"
+            },
+            "require-dev": {
+                "orchestra/testbench": "^10.14 || ^11.4",
+                "phpunit/phpunit": "^12.0 || ^13.0"
+            },
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "AgentSnare\\LaravelSnare\\SnareServiceProvider"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "AgentSnare\\LaravelSnare\\": "src/"
+                }
+            },
+            "autoload-dev": {
+                "psr-4": {
+                    "AgentSnare\\LaravelSnare\\Tests\\": "tests/"
+                }
+            },
+            "scripts": {
+                "test": [
+                    "phpunit"
+                ]
+            },
+            "license": [
+                "proprietary"
+            ],
+            "description": "Deception kit for Laravel: decoy routes, honeytokens and canaries that catch AI-driven attacks.",
+            "keywords": [
+                "deception",
+                "decoy",
+                "honeypot",
+                "laravel",
+                "security"
+            ],
+            "transport-options": {
+                "symlink": false,
+                "relative": false
+            }
         },
         {
             "name": "symfony/clock",
@@ -8632,7 +8687,9 @@
     ],
     "aliases": [],
     "minimum-stability": "stable",
-    "stability-flags": {},
+    "stability-flags": {
+        "sudan94/laravel-snare": 20
+    },
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {

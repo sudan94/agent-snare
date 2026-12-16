@@ -147,6 +147,25 @@ class CheckCommandTest extends TestCase
         Http::assertSentCount(3);
     }
 
+    protected function snareOff($app): void
+    {
+        $app['config']->set('snare.enabled', false);
+    }
+
+    #[DefineEnvironment('snareOff')]
+    public function test_master_switch_off_requests_nothing_and_says_so(): void
+    {
+        Http::fake();
+
+        $this->artisan('snare:check')
+            ->expectsOutputToContain('nothing was requested')
+            ->doesntExpectOutputToContain('All enabled decoys are served')
+            ->assertSuccessful()
+            ->run();
+
+        Http::assertNothingSent();
+    }
+
     protected function noSecret(): void
     {
         $this->snareSecret = null;

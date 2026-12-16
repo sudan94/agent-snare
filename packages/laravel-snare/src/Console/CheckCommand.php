@@ -56,6 +56,7 @@ class CheckCommand extends Command
         $routed = $this->routedDecoys($router);
         $rows = [];
         $failed = false;
+        $probed = 0;
 
         foreach ((array) config('snare.decoys', []) as $name => $decoy) {
             $configured = '/'.ltrim((string) ($decoy['path'] ?? ''), '/');
@@ -78,10 +79,18 @@ class CheckCommand extends Command
             [$result, $detail] = $this->probe($http, $base.$routed[$name], $name);
             $failed = $failed || $result !== 'served';
             $rows[] = [$name, $routed[$name], $result, $detail];
+            $probed++;
         }
 
         $this->table(['Decoy', 'Path', 'Result', 'Detail'], $rows);
-        $this->line("Base URL: {$base}. These requests are logged in snare_events with user agent ".self::USER_AGENT.'.');
+
+        if ($probed === 0) {
+            $this->components->warn('No decoy is enabled and routed, so nothing was requested.');
+
+            return self::SUCCESS;
+        }
+
+        $this->line("Base URL: {$base}. These {$probed} requests are logged in snare_events with user agent ".self::USER_AGENT.'.');
 
         if ($failed) {
             $this->components->error('Some decoys are not reachable as intended. For "blocked", add the nginx snippet from `php artisan snare:install`.');

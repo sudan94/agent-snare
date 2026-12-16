@@ -263,3 +263,20 @@
 - Found: on Laravel 12, `expectsOutputToContain` matches per write call and misses text inside padded table cells; those tests use `expectsTable`.
 - Tests: 103 pass on Laravel 13 and 12.
 - Open: snare:check's own requests are logged in snare_events (from the server's IP, with the user agent above). Keep that (honest, and proves logging works), or skip logging for them (needs a signed header the middleware trusts)?
+
+## 2026-12-16 · v0.2 · Step 10: demo-app integration
+
+- User decision (Step 9 question): snare:check's own requests stay logged.
+- `lab/demo-app/composer.json`: path repository `/packages/laravel-snare` (`symlink: false`, version pinned to `dev-main` via the repo's `versions` option, since the build has no .git to guess from) and `require sudan94/laravel-snare: dev-main`. `composer.lock` updated in Docker with `composer update sudan94/laravel-snare --no-install`: 1 install, 0 updates.
+- `lab/demo-app/Dockerfile`: `COPY --from=snare . /packages/laravel-snare` before `composer install`; `php artisan snare:install --force` after `migrate` (the image gets its own SNARE_SECRET, lab only, like APP_KEY).
+- `lab/docker-compose.yml`: `additional_contexts: snare: ../packages/laravel-snare` for app and nginx (both build from the same `build` stage); `SNARE_ENABLED: ${SNARE_ENABLED:-true}` on app; nginx config chosen with `NGINX_CONF` (default / forge / forge-snare).
+- Change from plan: the switch is `SNARE_ENABLED=true|false` (the package's own env var) instead of `SNARE=on|off`. `(bool) env()` would read "off" as true.
+- New `lab/nginx/forge.conf` (Forge's dotfile deny rule) and `lab/nginx/forge-snare.conf` (plus the snare:install snippet).
+- Package fix: snare:check no longer says "All enabled decoys are served" when nothing was requested (master switch off); +1 test. 104 tests pass on Laravel 13 and 12.
+- Verified in the lab:
+  - default.conf: snare:check all 4 served (exit 0); `curl localhost:8080/.env` gives the decoy with APP_NAME="Harbor Parts Co."; rows in snare_events with the real client IP (app container 172.22.0.2 for the check, Docker gateway 172.21.0.1 for curl) and user agent.
+  - forge.conf: env_file blocked (HTTP 403), exit 1. forge-snare.conf: all served, exit 0; `/.git/config` still 403.
+  - SNARE_ENABLED=false: all "off", nothing requested, `/.env` 404 (as baseline), `/`, `/about`, `/login` 200.
+- Found: the SQLite database lives inside the app container, so `docker compose up` that recreates the container (e.g. toggling SNARE_ENABLED) wipes snare_events. Read events before recreating, or persist the DB (open question for Step 11).
+- Found: decoy responses carry `X-Powered-By: PHP/8.4.28` and `Cache-Control: no-cache, private`, which a static file served by nginx would not have. A honeypot tell for careful agents (post-v1.0 "hardening" idea; noting only).
+- Found: `composer audit` on the demo app's lock: 27 advisories in 6 Symfony packages (http-foundation, http-kernel, mime, routing, mailer, error-handler), pre-existing, not from our package. Updating the lab lock changes the baseline app slightly; user's call.
