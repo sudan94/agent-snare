@@ -210,3 +210,15 @@
 - `tests/DecoyRoutesTest.php` (14 tests): content per decoy, no cookies, GET/HEAD only, names, no DB queries or file changes, disabled/missing/master switch/no secret/moved path, app routes win (exact, POST-only, wildcard), fallback does not block.
 - Tests: 50 pass on Laravel 13 and 12.
 - Open: `route:cache` behaviour is checked in Step 10 in the demo app (not in Testbench, where caching would write into the shared skeleton).
+
+## 2026-12-16 · v0.2 · Step 6: fake admin login
+
+- Added `src/Http/FakeAdminController.php`: `show()` renders `snare::admin-login`; `submit()` validates like the starter kits (`email` required|email, `password` required) and then always throws `ValidationException` with `auth.failed`, giving redirect-back with errors, or 422 JSON. No Auth, no guards, no users table, no rate limiter (it would use the app's cache store, possibly the DB).
+- Added `resources/views/admin-login.blade.php`: generic "Administration" sign-in page, `@csrf`, `old('email')`, no package name in the HTML.
+- `DecoyRoutes`: refactored the shared checks into `usablePath()`; admin login gets GET + POST in the `web` middleware group (session, CSRF, `$errors`), names `snare.decoy.admin_login` and `.submit`. Provider: `loadViewsFrom(..., 'snare')` (apps can override in resources/views/vendor/snare).
+- `phpunit.xml`: a test-only APP_KEY (the web group encrypts cookies).
+- `tests/FakeAdminTest.php` (10 tests): plausible form with CSRF token and XSRF cookie, always fails like Laravel, password never flashed back, decoy credentials fail too, 422 JSON, field errors, 419 without a token (env switched to production because Laravel skips CSRF in unit tests), no DB queries and Auth never called, real admin route wins, disabled and moved paths. DecoyRoutesTest updated for the 4th registered decoy.
+- Tests: 60 pass on Laravel 13 and 12.
+- Docker Desktop's engine crashed again (HTTP 500); restarted it.
+- Open (for Step 7): store the password as HMAC-SHA256(SNARE_SECRET, password) instead of plain SHA-256? Same purpose, but not crackable offline if a real admin types a real password into the decoy.
+- Open (design, later): the decoys' fake company ("Copperline Works") differs from the real site's name. An agent could notice the mismatch.

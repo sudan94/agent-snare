@@ -6,6 +6,7 @@ use AgentSnare\LaravelSnare\Decoys\ConfigBackup;
 use AgentSnare\LaravelSnare\Decoys\EnvFile;
 use AgentSnare\LaravelSnare\Decoys\SqlDump;
 use AgentSnare\LaravelSnare\Http\DecoyController;
+use AgentSnare\LaravelSnare\Http\FakeAdminController;
 use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Router;
@@ -44,40 +45,64 @@ final class DecoyRoutes
         }
 
         foreach (array_keys(self::FILE_DECOYS) as $name) {
-            $decoy = $this->config->get("snare.decoys.$name");
+            if ($path = $this->usablePath($name)) {
+                // No middleware group: a static file served by nginx sets no cookies,
+                // so the decoy must not start a session or set XSRF-TOKEN either.
+                $this->router->get($path, DecoyController::class)
+                    ->defaults('snare_decoy', $name)
+                    ->name("snare.decoy.$name");
 
-            // Missing (shallow config merge, see ConfigTest) counts as switched off.
-            if (! is_array($decoy) || ! ($decoy['enabled'] ?? false)) {
-                continue;
+                $this->registered[$name] = $path;
             }
-
-            if (blank($this->config->get('snare.secret'))) {
-                $this->skipped[$name] = 'SNARE_SECRET is not set';
-
-                continue;
-            }
-
-            $path = '/'.ltrim((string) ($decoy['path'] ?? ''), '/');
-            if ($path === '/') {
-                $this->skipped[$name] = 'no path configured';
-
-                continue;
-            }
-
-            if ($owner = $this->appRouteFor($path)) {
-                $this->skipped[$name] = "the app already has a route for this path ($owner)";
-
-                continue;
-            }
-
-            // No middleware group: a static file served by nginx sets no cookies,
-            // so the decoy must not start a session or set XSRF-TOKEN either.
-            $this->router->get($path, DecoyController::class)
-                ->defaults('snare_decoy', $name)
-                ->name("snare.decoy.$name");
-
-            $this->registered[$name] = $path;
         }
+
+        if ($path = $this->usablePath('admin_login')) {
+            // A login form needs the 'web' group (session, CSRF token, $errors),
+            // like every real Laravel login page. It sets cookies, as they do.
+            $this->router->middleware('web')->group(function () use ($path) {
+                $this->router->get($path, [FakeAdminController::class, 'show'])
+                    ->name('snare.decoy.admin_login');
+                $this->router->post($path, [FakeAdminController::class, 'submit'])
+                    ->name('snare.decoy.admin_login.submit');
+            });
+
+            $this->registered['admin_login'] = $path;
+        }
+    }
+
+    /**
+     * The decoy's path if it should get a route, otherwise null.
+     * Records the reason in skipped() when an enabled decoy cannot be served.
+     */
+    private function usablePath(string $name): ?string
+    {
+        $decoy = $this->config->get("snare.decoys.$name");
+
+        // Missing (shallow config merge, see ConfigTest) counts as switched off.
+        if (! is_array($decoy) || ! ($decoy['enabled'] ?? false)) {
+            return null;
+        }
+
+        if (blank($this->config->get('snare.secret'))) {
+            $this->skipped[$name] = 'SNARE_SECRET is not set';
+
+            return null;
+        }
+
+        $path = '/'.ltrim((string) ($decoy['path'] ?? ''), '/');
+        if ($path === '/') {
+            $this->skipped[$name] = 'no path configured';
+
+            return null;
+        }
+
+        if ($owner = $this->appRouteFor($path)) {
+            $this->skipped[$name] = "the app already has a route for this path ($owner)";
+
+            return null;
+        }
+
+        return $path;
     }
 
     /** @return array<string, string> name => path */

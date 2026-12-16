@@ -67,7 +67,12 @@ class DecoyRoutesTest extends TestCase
     {
         $this->assertSame('/.env', parse_url(route('snare.decoy.env_file'), PHP_URL_PATH));
         $this->assertSame(
-            ['env_file' => '/.env', 'sql_dump' => '/backup.sql', 'config_backup' => '/config.php.bak'],
+            [
+                'env_file' => '/.env',
+                'sql_dump' => '/backup.sql',
+                'config_backup' => '/config.php.bak',
+                'admin_login' => '/admin/login',
+            ],
             $this->app->make(DecoyRoutes::class)->registered(),
         );
     }
@@ -174,7 +179,7 @@ class DecoyRoutesTest extends TestCase
         $this->get('/.env')->assertOk()->assertHeader('Content-Type', 'text/plain; charset=UTF-8');
 
         $routes = $this->app->make(DecoyRoutes::class);
-        $this->assertSame(['env_file' => '/.env'], $routes->registered());
+        $this->assertSame(['env_file' => '/.env', 'admin_login' => '/admin/login'], $routes->registered());
         $this->assertSame([
             'sql_dump' => 'the app already has a route for this path (GET|HEAD /backup.sql)',
             'config_backup' => 'the app already has a route for this path (POST /config.php.bak)',

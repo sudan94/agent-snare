@@ -44,6 +44,10 @@ class SnareServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Views as "snare::admin-login". An app can override them by placing
+        // files in resources/views/vendor/snare/ (Laravel checks there first).
+        $this->loadViewsFrom(__DIR__.'/../resources/views', 'snare');
+
         // The app's own routes (routes/web.php) are loaded by the routing
         // provider, which boots *after* package providers. Registering decoys
         // here directly would be too early to see them, so we wait until every
