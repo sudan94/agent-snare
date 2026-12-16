@@ -253,3 +253,13 @@
 - `tests/InstallCommandTest.php` (12 tests): fresh install, only our migration runs (temp app migration stays pending), second run changes nothing, empty line filled in place, missing final newline, env secret kept, no .env fails cleanly, secret not in output, production without/with `--force`, snippet follows config, no snippet without dotfile decoys.
 - Found: `runningUnitTests()` only checks `env === 'testing'`, so a test that sets env to production also turns prompts non-interactive (no TTY): `confirm()` returns its default without asking.
 - Tests: 93 pass on Laravel 13 and 12.
+
+## 2026-12-16 · v0.2 · Step 9: snare:check
+
+- Added `src/Console/CheckCommand.php` (registered with InstallCommand). Requests every routed decoy over real HTTP (Laravel's `Http` client; Guzzle already comes with laravel/framework, no new dependency) at APP_URL or `--url`, user agent `laravel-snare-check/1.0`, and prints a table: served / blocked (401, 403, 404, 405, 410, 444) / wrong (200 but other content) / error (other status) / unreachable / skipped (reason from `DecoyRoutes::skipped()`) / off. Exit code 1 if any enabled, routed decoy is not served; skips are deliberate and don't fail.
+- File decoys are compared byte for byte with the generator output; the admin login is recognised by its password and `_token` fields (fresh CSRF token per request).
+- Which decoys are routed is read from the router by route name, so it also works with `route:cache` (where `DecoyRoutes::register()` never runs).
+- `tests/CheckCommandTest.php` (10 tests): a fake web server hands each request to the real app kernel, with per-path overrides for nginx 403, a real file on disk, 502, connection refused; `--url`, skipped and disabled decoys not requested, no secret / no URL fail without requests. Mutation check: breaking the content comparison fails 5 tests.
+- Found: on Laravel 12, `expectsOutputToContain` matches per write call and misses text inside padded table cells; those tests use `expectsTable`.
+- Tests: 103 pass on Laravel 13 and 12.
+- Open: snare:check's own requests are logged in snare_events (from the server's IP, with the user agent above). Keep that (honest, and proves logging works), or skip logging for them (needs a signed header the middleware trusts)?
