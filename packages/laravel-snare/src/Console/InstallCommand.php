@@ -1,0 +1,155 @@
+<?php
+
+namespace AgentSnare\LaravelSnare\Console;
+
+use Illuminate\Console\Command;
+
+/**
+ * php artisan snare:install
+ *
+ * Everything an app needs after `composer require`, and safe to run again:
+ *   1. SNARE_SECRET in .env (an existing secret is never replaced)
+ *   2. config/snare.php published (an existing copy is never overwritten)
+ *   3. our migration run (only ours, not the app's other pending ones)
+ *   4. the nginx snippet printed, so dotfile decoys like /.env reach Laravel
+ */
+class InstallCommand extends Command
+{
+    protected $signature = 'snare:install
+        {--force : Run the migration in production without asking}';
+
+    protected $description = 'Set up laravel-snare: secret, config, migration, nginx snippet';
+
+    private const MIGRATIONS = __DIR__.'/../../database/migrations';
+
+    public function handle(): int
+    {
+        if (! $this->ensureSecret()) {
+            return self::FAILURE;
+        }
+
+        // Without --force, vendor:publish skips files that already exist,
+        // so a config the app has edited survives a second run.
+        $this->call('vendor:publish', ['--tag' => 'snare-config']);
+
+        // --path limits `migrate` to our folder. A plain `migrate` would also
+        // run every other pending migration of the app, which an install
+        // command has no business doing. In production, migrate asks for
+        // confirmation itself unless --force is passed through.
+        $migrated = $this->call('migrate', [
+            '--path' => realpath(self::MIGRATIONS),
+            '--realpath' => true,
+            '--force' => (bool) $this->option('force'),
+        ]);
+
+        if ($migrated !== self::SUCCESS) {
+            $this->components->error('The snare_events migration did not run. Run snare:install again (with --force in production).');
+
+            return self::FAILURE;
+        }
+
+        $this->printNginxSnippet();
+
+        $this->components->info('laravel-snare is installed. Run `php artisan snare:check` once the app is behind its web server.');
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * Makes sure a secret exists. Returns false if we could not do that.
+     * The secret itself is never printed: console output ends up in CI and
+     * Docker build logs.
+     */
+    private function ensureSecret(): bool
+    {
+        $file = $this->laravel->environmentFilePath();
+        $contents = is_file($file) ? file_get_contents($file) : null;
+
+        // Matches "SNARE_SECRET=" at the start of a line; group 1 is the value.
+        $line = '/^SNARE_SECRET=(.*)$/m';
+        $fileValue = $contents !== null && preg_match($line, $contents, $m)
+            ? trim($m[1], " \t\r\"'")
+            : '';
+
+        if ($fileValue !== '') {
+            $this->components->info('SNARE_SECRET already set in .env, keeping it.');
+
+            return true;
+        }
+
+        // Set some other way, e.g. a real environment variable in Docker or
+        // on a platform like Forge/Vapor. That value wins over .env anyway.
+        if ((string) config('snare.secret') !== '') {
+            $this->components->info('SNARE_SECRET already set in the environment, keeping it.');
+
+            return true;
+        }
+
+        if ($contents === null) {
+            $this->components->error("No .env file at {$file}. Set SNARE_SECRET in your environment to a long random value, e.g. the output of: php -r \"echo bin2hex(random_bytes(32));\"");
+
+            return false;
+        }
+
+        // 64 hex characters: no quoting problems in .env, 256 bits of entropy.
+        $secret = bin2hex(random_bytes(32));
+
+        $contents = preg_match($line, $contents)
+            // An empty "SNARE_SECRET=" line exists (e.g. copied from .env.example): fill it in place.
+            ? preg_replace($line, 'SNARE_SECRET='.$secret, $contents, 1)
+            : $contents.($contents === '' || str_ends_with($contents, "\n") ? '' : "\n")."SNARE_SECRET={$secret}\n";
+
+        file_put_contents($file, $contents);
+
+        $this->components->info('SNARE_SECRET written to .env.');
+
+        if ($this->laravel->configurationIsCached()) {
+            $this->components->warn('Config is cached: run `php artisan config:cache` again so the new secret is used.');
+        }
+
+        return true;
+    }
+
+    /**
+     * Many nginx configs (including Laravel Forge's default) contain
+     *     location ~ /\.(?!well-known).* { deny all; }
+     * which answers /.env with 403 before PHP ever sees it. An exact-match
+     * location ("=") beats every regex location in nginx, so these blocks
+     * win. `rewrite ... last` hands the request to index.php without ever
+     * looking for a file on disk; Laravel still sees the original path,
+     * because fastcgi_params passes REQUEST_URI from $request_uri.
+     */
+    private function printNginxSnippet(): void
+    {
+        $paths = [];
+
+        foreach ((array) config('snare.decoys', []) as $decoy) {
+            $path = (string) ($decoy['path'] ?? '');
+
+            // Only paths with a segment starting with a dot are hit by the deny rule.
+            if (($decoy['enabled'] ?? false) && preg_match('#(^|/)\.#', $path)) {
+                $paths[] = '/'.ltrim($path, '/');
+            }
+        }
+
+        if ($paths === []) {
+            $this->components->info('No dotfile decoys enabled, no nginx change needed.');
+
+            return;
+        }
+
+        $this->newLine();
+        $this->line('Add this to your nginx server block, then reload nginx:');
+        $this->newLine();
+        $this->line('    # laravel-snare: let decoy dotfiles reach Laravel');
+
+        foreach ($paths as $path) {
+            $this->line("    location = {$path} {");
+            $this->line('        rewrite ^ /index.php last;');
+            $this->line('    }');
+        }
+
+        $this->newLine();
+        $this->line('Apache with Laravel\'s default public/.htaccess usually needs no change.');
+    }
+}

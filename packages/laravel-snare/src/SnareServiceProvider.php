@@ -2,6 +2,7 @@
 
 namespace AgentSnare\LaravelSnare;
 
+use AgentSnare\LaravelSnare\Console\InstallCommand;
 use AgentSnare\LaravelSnare\Content\Generator;
 use AgentSnare\LaravelSnare\Decoys\FakeSite;
 use AgentSnare\LaravelSnare\Routing\DecoyRoutes;
@@ -71,6 +72,9 @@ class SnareServiceProvider extends ServiceProvider
         }
 
         if ($this->app->runningInConsole()) {
+            // Artisan commands are only needed on the CLI; web requests skip this.
+            $this->commands([InstallCommand::class]);
+
             // php artisan vendor:publish --tag=snare-config
             $this->publishes([
                 self::CONFIG_FILE => $this->app->configPath('snare.php'),

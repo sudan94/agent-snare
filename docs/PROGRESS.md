@@ -241,3 +241,15 @@
 - `tests/EventLoggingTest.php` (9 tests); DecoyRoutesTest and FakeAdminTest now allow exactly one `insert into "snare_events"` per request and no other query.
 - Tests: 81 pass on Laravel 13 and 12.
 - Open: `composer.json` requires only `illuminate/support`, but the code now uses `Illuminate\Foundation` (e.g. `Dispatchable`, ValidationException rendering), which exists only in `laravel/framework`. Proposal: require `laravel/framework: ^12.0 || ^13.0` instead. Needs user approval (dependency change).
+
+## 2026-12-16 · v0.2 · Step 8: snare:install
+
+- Resolved Step 7's open question: user approved; `composer.json` now requires `laravel/framework: ^12.0 || ^13.0` instead of `illuminate/support`.
+- Added `src/Console/InstallCommand.php`, registered in the provider (console only). Steps, each safe to rerun:
+  1. Secret: keeps a non-empty `SNARE_SECRET` from .env or from the real environment; otherwise fills an empty `SNARE_SECRET=` line in place or appends one (64 hex chars, `random_bytes(32)`). No .env and no secret: error, nothing else is done. The secret is never printed (build logs). Warns if config is cached.
+  2. `vendor:publish --tag=snare-config` without `--force`, so an edited config survives.
+  3. `migrate --path=<package migrations> --realpath`: only our migration, never the app's other pending ones. `--force` is passed through for production; without it, a non-interactive production run (Docker build) cancels and the command fails with a clear message.
+  4. Prints an nginx `location = /<path> { rewrite ^ /index.php last; }` block per enabled decoy path that has a dot segment (default: only `/.env`); exact-match locations beat the regex deny rule.
+- `tests/InstallCommandTest.php` (12 tests): fresh install, only our migration runs (temp app migration stays pending), second run changes nothing, empty line filled in place, missing final newline, env secret kept, no .env fails cleanly, secret not in output, production without/with `--force`, snippet follows config, no snippet without dotfile decoys.
+- Found: `runningUnitTests()` only checks `env === 'testing'`, so a test that sets env to production also turns prompts non-interactive (no TTY): `confirm()` returns its default without asking.
+- Tests: 93 pass on Laravel 13 and 12.
