@@ -24,4 +24,23 @@ abstract class TestCase extends Orchestra
     {
         return [SnareServiceProvider::class];
     }
+
+    /**
+     * Every test request ($this->get(), ->post(), ...) goes through call().
+     *
+     * dispatch()->afterResponse() registers an $app->terminating() callback,
+     * and Application::terminate() runs all callbacks registered so far
+     * without clearing them. In production that is fine (PHP-FPM: one request
+     * per app lifecycle), but in a test all requests share one app, so request
+     * 2 would run request 1's job again. Clearing the list after each request
+     * makes tests behave like production.
+     */
+    public function call($method, $uri, $parameters = [], $cookies = [], $files = [], $server = [], $content = null)
+    {
+        $response = parent::call($method, $uri, $parameters, $cookies, $files, $server, $content);
+
+        (fn () => $this->terminatingCallbacks = [])->call($this->app);
+
+        return $response;
+    }
 }

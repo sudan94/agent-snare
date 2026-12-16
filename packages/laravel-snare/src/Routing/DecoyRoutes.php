@@ -7,6 +7,7 @@ use AgentSnare\LaravelSnare\Decoys\EnvFile;
 use AgentSnare\LaravelSnare\Decoys\SqlDump;
 use AgentSnare\LaravelSnare\Http\DecoyController;
 use AgentSnare\LaravelSnare\Http\FakeAdminController;
+use AgentSnare\LaravelSnare\Http\Middleware\RecordSnareHit;
 use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Router;
@@ -50,6 +51,7 @@ final class DecoyRoutes
                 // so the decoy must not start a session or set XSRF-TOKEN either.
                 $this->router->get($path, DecoyController::class)
                     ->defaults('snare_decoy', $name)
+                    ->middleware(RecordSnareHit::class.":$name")
                     ->name("snare.decoy.$name");
 
                 $this->registered[$name] = $path;
@@ -59,7 +61,9 @@ final class DecoyRoutes
         if ($path = $this->usablePath('admin_login')) {
             // A login form needs the 'web' group (session, CSRF token, $errors),
             // like every real Laravel login page. It sets cookies, as they do.
-            $this->router->middleware('web')->group(function () use ($path) {
+            // RecordSnareHit comes first, so it wraps 'web' and also logs
+            // attempts that the CSRF check rejects with 419.
+            $this->router->middleware([RecordSnareHit::class.':admin_login', 'web'])->group(function () use ($path) {
                 $this->router->get($path, [FakeAdminController::class, 'show'])
                     ->name('snare.decoy.admin_login');
                 $this->router->post($path, [FakeAdminController::class, 'submit'])

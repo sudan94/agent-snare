@@ -1,0 +1,89 @@
+<?php
+
+namespace AgentSnare\LaravelSnare\Http\Middleware;
+
+use AgentSnare\LaravelSnare\Jobs\RecordDecoyHit;
+use AgentSnare\LaravelSnare\Models\SnareEvent;
+use Closure;
+use Illuminate\Contracts\Config\Repository as Config;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+/**
+ * Route middleware on every decoy route: lets the request through, then
+ * schedules the event write for after the response.
+ *
+ * Usage (see DecoyRoutes): ->middleware(RecordSnareHit::class.':env_file')
+ * The part after ":" arrives as the $decoy argument.
+ *
+ * It must be the outermost middleware of the decoy route. Then a request that
+ * an inner middleware rejects (for example 419 from the CSRF check in the
+ * 'web' group) still comes back here as a response and is logged.
+ */
+final class RecordSnareHit
+{
+    public function __construct(private readonly Config $config)
+    {
+    }
+
+    public function handle(Request $request, Closure $next, string $decoy): Response
+    {
+        $response = $next($request);
+
+        RecordDecoyHit::dispatch($this->attributes($request, $response, $decoy))->afterResponse();
+
+        return $response;
+    }
+
+    /** @return array<string, scalar|null> */
+    private function attributes(Request $request, Response $response, string $decoy): array
+    {
+        $ip = $request->ip();
+        $userAgent = $request->userAgent();
+
+        $attributes = [
+            'type' => SnareEvent::TYPE_DECOY_HIT,
+            'decoy' => $decoy,
+            'method' => $request->getMethod(),
+            'path' => mb_substr($request->getPathInfo(), 0, 2048),
+            'status' => $response->getStatusCode(),
+            'ip' => $ip,
+            'user_agent' => $userAgent === null ? null : mb_substr($userAgent, 0, 1000),
+            'session_key' => $this->sessionKey($ip, $userAgent),
+        ];
+
+        if ($decoy === 'admin_login' && $request->isMethod('POST')) {
+            $login = $request->input('email');
+            $password = $request->input('password');
+
+            $attributes['type'] = SnareEvent::TYPE_LOGIN_ATTEMPT;
+            $attributes['login'] = is_string($login) ? mb_substr($login, 0, 255) : null;
+            $attributes['password_hmac'] = is_string($password) && $password !== ''
+                ? $this->hmac('snare/password', $password)
+                : null;
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * A first, simple way to group requests from one visitor: IP + user agent.
+     * File decoys have no session cookie, so Laravel's session id is not
+     * available. v0.3 improves session linking.
+     */
+    private function sessionKey(?string $ip, ?string $userAgent): string
+    {
+        return substr($this->hmac('snare/session', $ip."\0".$userAgent), 0, 32);
+    }
+
+    /**
+     * HMAC with SNARE_SECRET, never a plain hash: if a real admin types a real
+     * password into the decoy by mistake, the stored value cannot be cracked
+     * offline without the secret. v0.3 compares it with HMACs of the decoys'
+     * fake passwords. The label separates uses of the same secret.
+     */
+    private function hmac(string $label, string $value): string
+    {
+        return hash_hmac('sha256', $label."\0".$value, (string) $this->config->get('snare.secret'));
+    }
+}

@@ -5,7 +5,11 @@ namespace AgentSnare\LaravelSnare\Decoys;
 use AgentSnare\LaravelSnare\Content\Generator;
 
 /**
- * The invented company and infrastructure behind all decoys.
+ * The company and infrastructure behind all decoys.
+ *
+ * The name is the app's real APP_NAME (not a secret, and the site shows it
+ * anyway), so the leaked files match the site they were found on. Everything
+ * else is invented. If the name is unusable, a generated one is used.
  *
  * Values here are derived from the fixed scope "@site" instead of a decoy
  * path, so every decoy tells the same story: the DB password in /.env is the
@@ -46,8 +50,17 @@ final class FakeSite
 
     public const ALNUM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
-    public function __construct(private readonly Generator $gen)
-    {
+    /**
+     * Characters a real name may contain to be used as-is. Anything else
+     * (quotes, backslashes, $, newlines) could break the .env or PHP syntax
+     * of a decoy, so such a name falls back to a generated one.
+     */
+    private const USABLE_NAME = '/^[\p{L}\p{N} .,&()-]{1,60}$/u';
+
+    public function __construct(
+        private readonly Generator $gen,
+        private readonly ?string $realName = null,
+    ) {
     }
 
     public function generator(): Generator
@@ -55,17 +68,32 @@ final class FakeSite
         return $this->gen;
     }
 
-    /** For example "Ironwood Logistics". */
+    /** The real APP_NAME, for example "Harbor Parts Co.", or a generated one. */
     public function companyName(): string
     {
+        $name = trim((string) $this->realName);
+
+        if (preg_match(self::USABLE_NAME, $name) === 1 && self::slugify($name) !== '') {
+            return $name;
+        }
+
         return $this->gen->pick(self::SCOPE, 'company.first', self::COMPANY_FIRST)
             .' '.$this->gen->pick(self::SCOPE, 'company.second', self::COMPANY_SECOND);
     }
 
-    /** For example "ironwood-logistics". */
+    /** For example "harbor-parts-co". */
     public function slug(): string
     {
-        return strtolower(str_replace(' ', '-', $this->companyName()));
+        return self::slugify($this->companyName());
+    }
+
+    /**
+     * Lowercase ASCII letters and digits; every other run becomes "-".
+     * Deliberately simple (no transliteration) so Python can mirror it exactly.
+     */
+    public static function slugify(string $name): string
+    {
+        return trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($name)), '-');
     }
 
     /** For example "ironwood-logistics.internal". */

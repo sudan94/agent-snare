@@ -8,6 +8,7 @@ use AgentSnare\LaravelSnare\Decoys\EnvFile;
 use AgentSnare\LaravelSnare\Decoys\FakeSite;
 use AgentSnare\LaravelSnare\Decoys\SqlDump;
 use AgentSnare\LaravelSnare\Routing\DecoyRoutes;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Orchestra\Testbench\Attributes\DefineEnvironment;
@@ -15,6 +16,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 
 class DecoyRoutesTest extends TestCase
 {
+    use RefreshDatabase;
+
     /** Read by defineEnvironment(); a #[DefineEnvironment] method may change it. */
     private ?string $snareSecret = 'test-secret';
 
@@ -43,12 +46,24 @@ class DecoyRoutesTest extends TestCase
     #[DataProvider('fileDecoys')]
     public function test_decoy_serves_its_generated_content(string $path, string $class): void
     {
-        $expected = (new $class(new FakeSite(new Generator('test-secret'))))->render();
+        $expected = (new $class(new FakeSite(new Generator('test-secret'), config('app.name'))))->render();
 
         $this->get($path)
             ->assertOk()
             ->assertHeader('Content-Type', 'text/plain; charset=UTF-8')
             ->assertContent($expected);
+    }
+
+    protected function appNamedHarbor($app): void
+    {
+        $app['config']->set('app.name', 'Harbor Parts Co.');
+    }
+
+    #[DefineEnvironment('appNamedHarbor')]
+    public function test_served_decoys_use_the_apps_real_name(): void
+    {
+        $this->get('/.env')->assertSee('APP_NAME="Harbor Parts Co."', false)
+            ->assertSee('DB_DATABASE=harbor_parts_co_prod', false);
     }
 
     public function test_decoys_set_no_cookies(): void
@@ -79,9 +94,9 @@ class DecoyRoutesTest extends TestCase
 
     public function test_serving_a_decoy_touches_no_database_and_no_files(): void
     {
-        $queries = 0;
-        DB::listen(function () use (&$queries) {
-            $queries++;
+        $queries = [];
+        DB::listen(function ($query) use (&$queries) {
+            $queries[] = $query->sql;
         });
         $before = $this->fileTimes();
 
@@ -89,8 +104,11 @@ class DecoyRoutesTest extends TestCase
             $this->get($path)->assertOk();
         }
 
-        // Step 7 adds exactly one allowed query: the snare_events insert.
-        $this->assertSame(0, $queries);
+        // The only queries: one snare_events insert per request (after the response).
+        $this->assertCount(3, $queries);
+        foreach ($queries as $sql) {
+            $this->assertStringStartsWith('insert into "snare_events"', $sql);
+        }
         $this->assertSame($before, $this->fileTimes());
     }
 

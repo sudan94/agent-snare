@@ -5,12 +5,15 @@ namespace AgentSnare\LaravelSnare\Tests;
 use AgentSnare\LaravelSnare\Content\Generator;
 use AgentSnare\LaravelSnare\Decoys\FakeSite;
 use AgentSnare\LaravelSnare\Routing\DecoyRoutes;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Orchestra\Testbench\Attributes\DefineEnvironment;
 
 class FakeAdminTest extends TestCase
 {
+    use RefreshDatabase;
+
     private const PATH = '/admin/login';
 
     protected function defineEnvironment($app): void
@@ -91,8 +94,11 @@ class FakeAdminTest extends TestCase
         $this->get(self::PATH)->assertOk();
         $this->post(self::PATH, ['email' => 'admin@example.com', 'password' => 'x']);
 
-        // Step 7 adds exactly one allowed query: the snare_events insert.
-        $this->assertSame([], $queries);
+        // The only queries: one snare_events insert per request (after the response).
+        $this->assertCount(2, $queries);
+        foreach ($queries as $sql) {
+            $this->assertStringStartsWith('insert into "snare_events"', $sql);
+        }
     }
 
     protected function appHasItsOwnAdminLogin($app): void

@@ -3,6 +3,7 @@
 namespace AgentSnare\LaravelSnare;
 
 use AgentSnare\LaravelSnare\Content\Generator;
+use AgentSnare\LaravelSnare\Decoys\FakeSite;
 use AgentSnare\LaravelSnare\Routing\DecoyRoutes;
 use Illuminate\Support\ServiceProvider;
 
@@ -34,6 +35,12 @@ class SnareServiceProvider extends ServiceProvider
             (string) $app['config']->get('snare.secret'),
         ));
 
+        // The decoys' company uses the app's real name, see FakeSite.
+        $this->app->bind(FakeSite::class, fn ($app) => new FakeSite(
+            $app->make(Generator::class),
+            $app['config']->get('app.name'),
+        ));
+
         // One instance, so snare:check can later ask which decoys were skipped.
         $this->app->singleton(DecoyRoutes::class);
     }
@@ -44,6 +51,10 @@ class SnareServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // The app's `php artisan migrate` also runs our migrations from here;
+        // nothing is copied into the app's database/migrations folder.
+        $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
+
         // Views as "snare::admin-login". An app can override them by placing
         // files in resources/views/vendor/snare/ (Laravel checks there first).
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'snare');

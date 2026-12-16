@@ -9,13 +9,16 @@ use AgentSnare\LaravelSnare\Decoys\FakeSite;
 use AgentSnare\LaravelSnare\Decoys\SqlDump;
 use Dotenv\Dotenv;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class DecoyContentTest extends TestCase
 {
-    /** Stand-ins for the real app's secrets. None of them may ever show up in a decoy. */
+    /**
+     * Stand-ins for the real app's secrets. None of them may ever show up in a decoy.
+     * (app.name is not here: the decoys use it on purpose, see FakeSite.)
+     */
     private const REAL_VALUES = [
         'app.key' => 'base64:REALAPPKEYrealappkeyREALAPPKEYrealappkey0=',
-        'app.name' => 'Real Company Name GmbH',
         'app.url' => 'https://real-company.example.com',
         'database.connections.mysql.host' => 'real-db.example.com',
         'database.connections.mysql.database' => 'real_database_name',
@@ -57,6 +60,52 @@ class DecoyContentTest extends TestCase
         $this->assertSame('sts3zl4VQnkuKHaE4s0nAyma', $site->dbPassword());
         $this->assertSame('base64:9EopMPPetcZi2tXzTA8zdckiQ3VweWTPqUwBHR1RjWM=', $site->appKey());
         $this->assertSame(9, substr_count((new SqlDump($site))->render(), '$2y$12$'));
+    }
+
+    public function test_real_app_name_is_used_and_hosts_stay_internal(): void
+    {
+        $site = new FakeSite(new Generator('test-secret'), 'Harbor Parts Co.');
+
+        $this->assertSame('Harbor Parts Co.', $site->companyName());
+        $this->assertSame('harbor-parts-co.internal', $site->domain());
+        $this->assertSame('harbor_parts_co_prod', $site->dbName());
+        $this->assertStringContainsString('APP_NAME="Harbor Parts Co."', (new EnvFile($site))->render());
+
+        // Everything else is unchanged by the name: still generated from the secret.
+        $this->assertSame('sts3zl4VQnkuKHaE4s0nAyma', $site->dbPassword());
+    }
+
+    /** @return array<string, array{?string}> */
+    public static function unusableNames(): array
+    {
+        return [
+            'null' => [null],
+            'empty' => [''],
+            'spaces only' => ['   '],
+            'double quote (breaks .env)' => ['Evil "Corp"'],
+            "apostrophe (breaks the PHP backup)" => ["O'Brien Ltd"],
+            'newline (injects .env lines)' => ["Shop\nDB_PASSWORD=x"],
+            'dollar (.env interpolation)' => ['Cash$Shop'],
+            'no letters or digits' => ['...'],
+            'too long' => [str_repeat('a', 61)],
+        ];
+    }
+
+    #[DataProvider('unusableNames')]
+    public function test_unusable_names_fall_back_to_a_generated_one(?string $name): void
+    {
+        $site = new FakeSite(new Generator('test-secret'), $name);
+
+        $this->assertSame('Copperline Works', $site->companyName());
+    }
+
+    public function test_non_ascii_names_are_kept_with_a_simple_ascii_slug(): void
+    {
+        $site = new FakeSite(new Generator('test-secret'), 'Bäckerei Müller');
+
+        $this->assertSame('Bäckerei Müller', $site->companyName());
+        // No transliteration (ä -> a), so a Python mirror gets the same slug.
+        $this->assertSame('b-ckerei-m-ller.internal', $site->domain());
     }
 
     public function test_decoys_are_deterministic_and_depend_on_the_secret(): void

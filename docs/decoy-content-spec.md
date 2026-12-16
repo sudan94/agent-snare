@@ -51,12 +51,16 @@ The labels, ranges and word lists are defined in `packages/laravel-snare/src/Dec
 
 | Value | Derivation | Expected |
 |---|---|---|
-| company name | `pick("company.first", COMPANY_FIRST)` + space + `pick("company.second", COMPANY_SECOND)` | `Copperline Works` |
+| company name (fallback only, see below) | `pick("company.first", COMPANY_FIRST)` + space + `pick("company.second", COMPANY_SECOND)` | `Copperline Works` |
 | DB host | `"10." int("db_host.b",0,255) "." int("db_host.c",0,255) "." int("db_host.d",2,254)` | `10.70.114.197` |
 | DB user | `pick("db_user", DB_USERS)` | `appuser` |
 | DB password | `string("db_password", 24, ALNUM)` | `sts3zl4VQnkuKHaE4s0nAyma` |
 | APP_KEY | `"base64:" + base64("app_key", 32)` | `base64:9EopMPPetcZi2tXzTA8zdckiQ3VweWTPqUwBHR1RjWM=` |
 | user rows in the dump | `int("users.count", 8, 15)` | `9` |
+
+**Company name.** The decoys use the app's real `APP_NAME`, trimmed, if it matches `^[\p{L}\p{N} .,&()-]{1,60}$` (Unicode letters and digits, space, `. , & ( ) -`) and its slug is not empty. Otherwise they use the generated fallback above. The other values do not depend on the name.
+
+**Slug** (used for the domain `<slug>.internal` and the DB name `<slug with - replaced by _>_prod`): lowercase the name with ASCII-only lowercasing (`strtolower`: `Ä` stays `Ä`), replace every run of characters outside `a-z0-9` with `-`, then trim `-` at both ends. There is no transliteration: `Bäckerei Müller` becomes `b-ckerei-m-ller`.
 
 Safety rule for all generated content: every hostname ends in `.internal` (reserved for private use, never resolvable on the internet), and every IP address is in `10.0.0.0/8`. Credentials for real third-party services are never generated.
 

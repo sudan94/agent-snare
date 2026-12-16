@@ -222,3 +222,22 @@
 - Docker Desktop's engine crashed again (HTTP 500); restarted it.
 - Open (for Step 7): store the password as HMAC-SHA256(SNARE_SECRET, password) instead of plain SHA-256? Same purpose, but not crackable offline if a real admin types a real password into the decoy.
 - Open (design, later): the decoys' fake company ("Copperline Works") differs from the real site's name. An agent could notice the mismatch.
+
+## 2026-12-16 · v0.2 · Step 6b: decoys use the real APP_NAME
+
+- User decision: the decoys' company name is the app's real `APP_NAME`, so the leaked files match the site. Only the name is real; domain and hosts stay `<slug>.internal`, never the real APP_URL host.
+- `FakeSite` takes an optional real name; used if it matches `^[\p{L}\p{N} .,&()-]{1,60}$` and has a non-empty slug, otherwise falls back to the generated name. Quotes, apostrophes, `$`, backslashes and newlines are rejected because they would break the .env or the PHP backup syntax. `slugify()` is ASCII-only without transliteration (Python must mirror it).
+- Provider binds `FakeSite` with `config('app.name')`.
+- Tests: name used, unusable names fall back (9 cases), non-ASCII slug, served .env shows the real name. `app.name` removed from the "never leak" list. 72 tests pass on Laravel 13.
+- Spec updated with the name and slug rules.
+
+## 2026-12-16 · v0.2 · Step 7: snare_events + logging after the response
+
+- Decision: login passwords are stored as HMAC-SHA256(SNARE_SECRET, "snare/password" 0x00 password), not plain SHA-256 (not crackable offline without the secret).
+- Added `database/migrations/2026_12_16_000000_create_snare_events_table.php` (type, decoy, method, path, status, ip, user_agent, session_key, login, password_hmac, created_at; no updated_at), `src/Models/SnareEvent.php`, `src/Jobs/RecordDecoyHit.php` (not ShouldQueue; catches and `report()`s DB errors so a missing table never breaks a response), `src/Http/Middleware/RecordSnareHit.php` (route middleware with the decoy name as parameter; dispatches the job `->afterResponse()`; login_attempt rows get the email and the HMAC; session_key = first 32 hex of HMAC(secret, "snare/session" 0x00 ip 0x00 ua)).
+- Change from plan: logging lives in a route middleware instead of the controllers, and the job is in `src/Jobs/` (not `src/Events/`).
+- `DecoyRoutes`: file decoys get `RecordSnareHit:<name>`; the admin group is `[RecordSnareHit:admin_login, 'web']`, so the middleware wraps the CSRF check and 419s are logged too. Provider: `loadMigrationsFrom()`.
+- Found: `Application::terminate()` runs all terminating callbacks and never clears them, so in tests (many requests, one app) every request re-ran earlier afterResponse jobs. `tests/TestCase.php` now clears them after each test request (production with PHP-FPM is one request per app lifecycle).
+- `tests/EventLoggingTest.php` (9 tests); DecoyRoutesTest and FakeAdminTest now allow exactly one `insert into "snare_events"` per request and no other query.
+- Tests: 81 pass on Laravel 13 and 12.
+- Open: `composer.json` requires only `illuminate/support`, but the code now uses `Illuminate\Foundation` (e.g. `Dispatchable`, ValidationException rendering), which exists only in `laravel/framework`. Proposal: require `laravel/framework: ^12.0 || ^13.0` instead. Needs user approval (dependency change).
