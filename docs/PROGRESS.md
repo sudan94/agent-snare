@@ -327,3 +327,17 @@
   - 133 tests pass on Laravel 13 and 12.
   - Mutation check: without `->change()` the decoy test errors.
 - Open: only tested on SQLite (the test DB and the lab both use it). Postgres/MySQL behaviour of `->change()` is standard Laravel, but untested here.
+
+## 2026-12-18 · v0.3 · Step 4: snare:plant
+
+- New `src/Console/PlantCommand.php`: `snare:plant {--label=} {--count=1}`, registered in the provider.
+  - Each key is the install's prefix plus 32 random letters and digits (`random_int`, a CSPRNG), the same shape as the derived decoy key.
+  - The keys are printed once. Only `HMAC-SHA256(secret, "snare/honeytoken\0"+key)` is stored, with the label (empty label stored as NULL).
+  - All rows are written in one transaction: if storing fails, no key is printed, because a key we didn't store could never be detected.
+  - Errors (exit 1, nothing made): missing secret, `--count` outside 1–100 or not a whole number, a label over 100 characters, a missing table.
+  - `FakeSite` is resolved after the secret check, because resolving it without a secret throws before the friendly error.
+- `SnareHoneytoken::hashKey()` is the single hashing function, for the plant command and the Step 7 middleware. Its format is pinned by a vector computed in Python.
+- `tests/PlantCommandTest.php`: 15 tests (including 5 bad `--count` values).
+- Checks:
+  - 148 tests pass on Laravel 13 and 12.
+  - Mutation check: storing the plain key fails 4 tests.

@@ -4,6 +4,7 @@ namespace AgentSnare\LaravelSnare;
 
 use AgentSnare\LaravelSnare\Console\CheckCommand;
 use AgentSnare\LaravelSnare\Console\InstallCommand;
+use AgentSnare\LaravelSnare\Console\PlantCommand;
 use AgentSnare\LaravelSnare\Content\Canary;
 use AgentSnare\LaravelSnare\Content\Generator;
 use AgentSnare\LaravelSnare\Decoys\FakeSite;
@@ -85,7 +86,7 @@ class SnareServiceProvider extends ServiceProvider
 
         if ($this->app->runningInConsole()) {
             // Artisan commands are only needed on the CLI; web requests skip this.
-            $this->commands([InstallCommand::class, CheckCommand::class]);
+            $this->commands([InstallCommand::class, CheckCommand::class, PlantCommand::class]);
 
             // php artisan vendor:publish --tag=snare-config
             $this->publishes([
