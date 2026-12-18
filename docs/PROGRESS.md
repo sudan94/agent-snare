@@ -309,3 +309,21 @@
 - `FakeSite::apiKeyPrefix()` (slug initials, max 4, + `_live_`; fallback `app_live_`; config `snare.honeytokens.prefix` / `SNARE_KEY_PREFIX` wins if it looks like a prefix) and `internalApiKey()` (prefix + 32 ALNUM from `@site`).
 - Spec: sections "Session key", "Canaries", "Honeytoken API key" with vectors computed by an independent Python reference.
 - `tests/CanaryTest.php` (25 tests incl. data sets): vectors, stability, validity and location, other session / other install, 9 invalid shapes, 20,000 random words rejected, prefixes, config prefix. 129 tests pass on Laravel 13 and 12.
+
+## 2026-12-18 · v0.3 · Step 3: migration for detection
+
+- New migration `2026_12_18_000000_add_detection_to_snare_tables.php` (the v0.2 migration is unchanged):
+  - `snare_events`: `canary` (12, indexed), `origin_session_key` (32), `detail` (255), all nullable.
+  - `snare_events.decoy` becomes nullable. Not in the plan: `honeytoken_used` / `canary_reflected` can happen on any route, so they have no decoy.
+  - New table `snare_honeytokens`: id, label (nullable), `key_hash` (64, unique), created_at.
+  - `down()` drops the new columns and table but leaves `decoy` nullable, because restoring NOT NULL could fail on v0.3 rows.
+- New model `src/Models/SnareHoneytoken.php`; the `SnareEvent` docblock lists the new columns.
+- `tests/EventLoggingTest.php`: 4 new tests.
+  - The new columns and table exist.
+  - A v0.2 row survives a rollback of this migration and a re-migrate, byte for byte, with the new columns null.
+  - An event can have no decoy.
+  - A duplicate `key_hash` is rejected.
+- Checks:
+  - 133 tests pass on Laravel 13 and 12.
+  - Mutation check: without `->change()` the decoy test errors.
+- Open: only tested on SQLite (the test DB and the lab both use it). Postgres/MySQL behaviour of `->change()` is standard Laravel, but untested here.

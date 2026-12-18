@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * @property int $id
  * @property string $type
- * @property string $decoy
+ * @property string|null $decoy  null for events not on a decoy route (v0.3)
  * @property string $method
  * @property string $path
  * @property int $status
@@ -16,6 +16,9 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $session_key
  * @property string|null $login
  * @property string|null $password_hmac
+ * @property string|null $canary  decoy_hit: canary issued in the response
+ * @property string|null $origin_session_key  canary_reflected: session that received it
+ * @property string|null $detail
  * @property \Illuminate\Support\Carbon $created_at
  */
 class SnareEvent extends Model

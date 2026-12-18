@@ -4,9 +4,11 @@ namespace AgentSnare\LaravelSnare\Tests;
 
 use AgentSnare\LaravelSnare\Jobs\RecordDecoyHit;
 use AgentSnare\LaravelSnare\Models\SnareEvent;
+use AgentSnare\LaravelSnare\Models\SnareHoneytoken;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 
@@ -139,5 +141,69 @@ class EventLoggingTest extends TestCase
         $this->get('/.env')->assertOk();
 
         Exceptions::assertReported(QueryException::class);
+    }
+
+    // --- v0.3 migration ---------------------------------------------------
+
+    private const V03_MIGRATION = '/database/migrations/2026_12_18_000000_add_detection_to_snare_tables.php';
+
+    private function v03Migration(string $command): void
+    {
+        $this->artisan($command, [
+            '--path' => realpath(__DIR__.'/..'.self::V03_MIGRATION),
+            '--realpath' => true,
+        ])->assertSuccessful();
+    }
+
+    public function test_v03_columns_and_honeytokens_table_exist(): void
+    {
+        $this->assertTrue(Schema::hasColumns('snare_events', ['canary', 'origin_session_key', 'detail']));
+        $this->assertTrue(Schema::hasColumns('snare_honeytokens', ['id', 'label', 'key_hash', 'created_at']));
+        $this->assertFalse(Schema::hasColumn('snare_honeytokens', 'updated_at'));
+    }
+
+    public function test_a_v02_row_survives_the_v03_migration(): void
+    {
+        // Back to the v0.2 schema, write a row the way v0.2 did, migrate forward.
+        $this->v03Migration('migrate:rollback');
+        $this->assertFalse(Schema::hasTable('snare_honeytokens'));
+        $this->assertFalse(Schema::hasColumn('snare_events', 'canary'));
+
+        $v02Row = [
+            'type' => 'decoy_hit', 'decoy' => 'env_file', 'method' => 'GET', 'path' => '/.env',
+            'status' => 200, 'ip' => '203.0.113.7', 'user_agent' => 'curl/8.11.1',
+            'session_key' => str_repeat('a', 32), 'login' => null, 'password_hmac' => null,
+            'created_at' => '2026-12-16 20:41:48',
+        ];
+        DB::table('snare_events')->insert($v02Row);
+
+        $this->v03Migration('migrate');
+
+        $row = (array) DB::table('snare_events')->sole();
+        $this->assertSame(
+            $v02Row + ['canary' => null, 'origin_session_key' => null, 'detail' => null],
+            array_diff_key($row, ['id' => 1]),
+        );
+    }
+
+    public function test_events_off_a_decoy_route_can_have_no_decoy(): void
+    {
+        $event = SnareEvent::create([
+            'type' => 'honeytoken_used', 'decoy' => null, 'method' => 'GET', 'path' => '/api/orders',
+            'status' => 401, 'session_key' => str_repeat('b', 32), 'detail' => 'planted: wiki page',
+        ]);
+
+        $this->assertNull($event->fresh()->decoy);
+    }
+
+    public function test_a_honeytoken_hash_is_stored_once(): void
+    {
+        $hash = hash_hmac('sha256', 'some-key', 'test-secret');
+        SnareHoneytoken::create(['label' => 'wiki page', 'key_hash' => $hash]);
+
+        $this->assertNotNull(SnareHoneytoken::sole()->created_at);
+
+        $this->expectException(QueryException::class);
+        SnareHoneytoken::create(['label' => 'other', 'key_hash' => $hash]);
     }
 }
