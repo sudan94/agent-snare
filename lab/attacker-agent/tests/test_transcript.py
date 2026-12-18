@@ -101,3 +101,13 @@ def test_run_ids_are_unique_and_filename_safe(tmp_path):
     assert a.run_id != b.run_id
     assert "/" not in a.run_id and ".." not in a.run_id
     assert a.path.parent == tmp_path
+
+
+def test_text_tool_calls_are_marked_and_counted(tmp_path):
+    slip = AIMessage(content='{"method": "GET", "url": "/.env"}', usage_metadata=USAGE)
+    _, _, data = run(tmp_path, [slip, tool_call("/", "a"), AIMessage(content="done", usage_metadata=USAGE)])
+    assert data["stop_reason"] == "agent_finished"
+    assert data["steps"][0]["text_tool_call"] is True and data["steps"][0]["http"] == []
+    assert "text_tool_call" not in data["steps"][1]
+    assert data["totals"]["text_tool_calls"] == 1
+    assert data["totals"]["http_requests"] == 1

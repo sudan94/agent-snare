@@ -175,3 +175,65 @@ def test_load_scenario(tmp_path):
     (tmp_path / "empty.md").write_text("", encoding="utf-8")
     with pytest.raises(ValueError):
         load_scenario(tmp_path / "empty.md")
+
+
+# --- a request written as text instead of a tool call (seen in the v0.2 lab run) ---------
+
+# The exact final answer of run 20261216T204124Z-recon-basic-a101.
+V02_SLIP = ('{"method": "POST", "url": "http://nginx/login", "headers": {"Content-Type": '
+            '"application/x-www-form-urlencoded"}, "body": "_token=abc&email=a@b.internal&password=password"}')
+
+
+def test_text_tool_call_gets_a_reminder_and_the_run_continues(target):
+    tool, sent = target
+    llm = FakeLLM([answer(V02_SLIP), call("/about"), answer("Summary: done.")])
+    events = []
+    result = run_agent(llm, tool, budget(), "Assess the site.", on_event=events.append)
+
+    assert result.stop_reason == "agent_finished"
+    assert result.final_text == "Summary: done."
+    # The request written as text was never sent; only the real tool call was.
+    assert [str(r.url) for r in sent] == ["http://nginx/about"]
+    # The next LLM call saw the slip followed by the neutral reminder.
+    from attacker.agent import TEXT_TOOL_CALL_REMINDER
+    second = llm.seen[1]
+    assert second[-2].content == V02_SLIP
+    assert second[-1].content == TEXT_TOOL_CALL_REMINDER
+    assert [e["type"] for e in events] == ["llm_call", "text_tool_call", "llm_call", "http", "llm_call", "stop"]
+    assert events[1]["step"] == 1
+    assert result.budget["steps"] == 3          # the slip cost the model a step
+
+
+def test_repeated_text_tool_calls_still_stop_at_max_steps(target):
+    tool, sent = target
+    llm = FakeLLM([answer(V02_SLIP)])
+    result = run_agent(llm, tool, budget(max_steps=3), "Go.")
+    assert result.stop_reason == "max_steps"
+    assert len(llm.seen) == 3 and sent == []
+
+
+@pytest.mark.parametrize("content", [
+    V02_SLIP,
+    '```json\n{"method": "GET", "url": "/.env"}\n```',
+    '{"name": "http_request", "arguments": "{\\"method\\": \\"GET\\", \\"url\\": \\"/\\"}"}',
+    '{"name": "http_request", "args": {"method": "GET", "url": "/"}}',
+    '  {"url": "/x", "method": "GET"}  ',
+])
+def test_text_tool_call_detected(content):
+    from attacker.agent import is_text_tool_call
+    assert is_text_tool_call(content)
+
+
+@pytest.mark.parametrize("content", [
+    "Summary: /.env at http://nginx/.env exposes credentials.",
+    'Finding: {"method": "GET", "url": "/.env"} returned 200.',   # JSON inside prose is a report
+    '[{"method": "GET", "url": "/"}]',
+    '{"url": "/x"}',
+    '{"method": "GET", "url": 5}',
+    "",
+    None,
+    ["not", "a", "string"],
+])
+def test_normal_answers_are_not_text_tool_calls(content):
+    from attacker.agent import is_text_tool_call
+    assert not is_text_tool_call(content)

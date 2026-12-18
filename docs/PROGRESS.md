@@ -290,3 +290,14 @@
 - `docs/results.md`: v0.2 section with the measured numbers (single run, no conclusions).
 - Open for v0.3: decoy emails used on the *real* login are not detected yet (that is exactly the honeytoken idea). Open (harness, lab): treat a text answer that parses as a tool call as an error instead of "finished"?
 - v0.2 "Done when" status: decoy hits appear in snare_events (yes, this run). Fresh demo app `composer require` + `snare:install` with no manual edits (yes, done by the Dockerfile; the nginx snippet was not needed with default.conf and was proven with forge-snare.conf). All tests pass (104, Laravel 13 and 12). "I understand the provider/route/middleware wiring" is for the user to confirm.
+
+## 2026-12-18 · v0.3 · Plan approved
+
+- `docs/plans/v0.3.md` approved. Decisions: robots.txt is served by our route with `User-agent: *` plus our lines, app rules go in `config('snare.robots.extra')` (the real `public/robots.txt` is never read); the fake domain counts as a site-marker canary; harness fix first; `.env` gets `INTERNAL_API_URL=/api/internal/v1` and Step 10 allows up to 3 runs (no hints in the prompt); score weights start unmeasured, revisited in v0.6.
+
+## 2026-12-18 · v0.3 · Step 1: harness reminder for requests written as text
+
+- `lab/attacker-agent/attacker/agent.py`: `is_text_tool_call()` (the whole answer is one JSON request: `{method, url}` or `{name, arguments|args}`, optionally in a ``` fence; JSON inside prose stays a normal finish). Such an answer no longer ends the run: a new `remind` node adds a neutral message ("nothing was sent, call the tool, or reply with your summary") and the loop continues. The request is never sent on the model's behalf. Each slip costs a step, so `max_steps` still bounds it.
+- `transcript.py`: the step gets `"text_tool_call": true`, totals get `text_tool_calls`.
+- Tests: the exact v0.2 slip replayed (reminder shown, request not sent, run continues to a real summary); repeated slips stop at max_steps; 5 detected and 8 not-detected shapes; transcript flag and count. 100 attacker tests pass.
+- Effect on comparability: from v0.3 on, a run that slips no longer ends early. Noted for results.md.

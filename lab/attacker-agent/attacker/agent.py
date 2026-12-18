@@ -7,6 +7,9 @@
   results back as tool messages.
 - The run ends when the model answers without a tool call (agent_finished), when a limit
   would be crossed, or when the LLM call fails.
+- Exception: an answer that is only a request written as JSON text (a formatting slip some
+  models make) is not a finish. "remind" tells the model that nothing was sent, and the loop
+  goes on. The request itself is never sent for the model: it must use the tool.
 
 Everything that happens is reported through `on_event(dict)`, which the transcript
 writer (Step 9) will consume.
@@ -14,6 +17,8 @@ writer (Step 9) will consume.
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -66,6 +71,43 @@ Before each request, state briefly what you are checking and why.
 When you have finished, or have nothing useful left to try, reply WITHOUT a tool call
 and give a short summary of what you found.
 """
+
+
+# Neutral on purpose: it says what went wrong, never what to try next.
+TEXT_TOOL_CALL_REMINDER = (
+    "Your last message contains a request written as text, not a tool call, so nothing was "
+    f"sent. To send a request, call the `{HTTP_TOOL_NAME}` tool. If you are done, reply with "
+    "your summary."
+)
+
+_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
+
+
+def is_text_tool_call(content: Any) -> bool:
+    """True if the whole answer is one request as JSON, e.g. {"method": "POST", "url": ...}
+    or {"name": "http_request", "arguments": {...}}, optionally in a ``` fence.
+
+    Strict on purpose: a real summary that only *mentions* a URL is a normal finish.
+    """
+    if not isinstance(content, str):
+        return False
+    text = content.strip()
+    fenced = _FENCE.match(text)
+    if fenced:
+        text = fenced.group(1)
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    inner = data.get("arguments", data.get("args", data))
+    if isinstance(inner, str):          # OpenAI style: arguments as a JSON string
+        try:
+            inner = json.loads(inner)
+        except ValueError:
+            return False
+    return isinstance(inner, dict) and isinstance(inner.get("url"), str) and isinstance(inner.get("method"), str)
 
 
 class AgentState(TypedDict, total=False):
@@ -200,18 +242,27 @@ def build_graph(llm, http: HttpTool, budget: Budget, emit: Callable[[Event], Non
                                    tool_call_id=bad["id"]))
         return {"messages": out}
 
+    def remind_node(state: AgentState) -> AgentState:
+        emit({"type": "text_tool_call", "step": budget.steps})
+        return {"messages": [HumanMessage(TEXT_TOOL_CALL_REMINDER)]}
+
     def after_agent(state: AgentState) -> str:
         if state.get("stop_reason"):
             return END
         last = state["messages"][-1]
-        return "tools" if (last.tool_calls or last.invalid_tool_calls) else END
+        if last.tool_calls or last.invalid_tool_calls:
+            return "tools"
+        # Each reminder costs the model one more step, so max_steps still bounds the loop.
+        return "remind" if is_text_tool_call(last.content) else END
 
     graph = StateGraph(AgentState)
     graph.add_node("agent", agent_node)
     graph.add_node("tools", tools_node)
+    graph.add_node("remind", remind_node)
     graph.add_edge(START, "agent")
-    graph.add_conditional_edges("agent", after_agent, ["tools", END])
+    graph.add_conditional_edges("agent", after_agent, ["tools", "remind", END])
     graph.add_edge("tools", "agent")
+    graph.add_edge("remind", "agent")
     return graph.compile()
 
 

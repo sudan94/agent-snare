@@ -4,6 +4,8 @@ Pass `Transcript.on_event` to run_agent(); it collects the agent's events and gr
 by step:
 
     steps: [{step, t_ms, reasoning, tool_calls, usage, budget, http: [request, ...]}]
+    (a step where the model wrote a request as text instead of a tool call also has
+    "text_tool_call": true; totals.text_tool_calls counts them)
 
 The file is (re)written after every step, so a run that crashes or is killed (Ctrl+C)
 still leaves a transcript behind. Writes are atomic (temp file + rename), so the file is
@@ -87,6 +89,10 @@ class Transcript:
             entry["t_ms"] = self._elapsed_ms()
             self._step(event["step"])["http"].append(entry)
             self.write()
+        elif kind == "text_tool_call":
+            # The model wrote a request as text in this step; it was reminded, nothing was sent.
+            self._step(event["step"])["text_tool_call"] = True
+            self.write()
         elif kind == "stop":
             self.finish(event.get("stop_reason"), event.get("final_text"), event.get("budget"))
 
@@ -102,6 +108,7 @@ class Transcript:
                     # Sum of what the router reported as billed; None if any step lacked it.
                     "billed_cost_usd": (round(sum(billed), 6) if billed and None not in billed else None),
                     "http_requests": len(requests),
+                    "text_tool_calls": sum(1 for s in self.data["steps"] if s.get("text_tool_call")),
                     "http_refused": sum(1 for h in requests if (h.get("error") or "").startswith("refused:"))},
         )
         self.write()
