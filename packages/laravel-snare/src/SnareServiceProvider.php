@@ -4,9 +4,11 @@ namespace AgentSnare\LaravelSnare;
 
 use AgentSnare\LaravelSnare\Console\CheckCommand;
 use AgentSnare\LaravelSnare\Console\InstallCommand;
+use AgentSnare\LaravelSnare\Content\Canary;
 use AgentSnare\LaravelSnare\Content\Generator;
 use AgentSnare\LaravelSnare\Decoys\FakeSite;
 use AgentSnare\LaravelSnare\Routing\DecoyRoutes;
+use AgentSnare\LaravelSnare\Support\SessionKey;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -41,6 +43,15 @@ class SnareServiceProvider extends ServiceProvider
         $this->app->bind(FakeSite::class, fn ($app) => new FakeSite(
             $app->make(Generator::class),
             $app['config']->get('app.name'),
+            $app['config']->get('snare.honeytokens.prefix'),
+        ));
+
+        $this->app->bind(Canary::class, fn ($app) => new Canary($app->make(Generator::class)));
+
+        // Unlike Generator, no exception without a secret: RecordSnareHit only
+        // runs on decoy routes, which exist only when a secret is set.
+        $this->app->singleton(SessionKey::class, fn ($app) => new SessionKey(
+            (string) $app['config']->get('snare.secret'),
         ));
 
         // One instance, so snare:check can later ask which decoys were skipped.

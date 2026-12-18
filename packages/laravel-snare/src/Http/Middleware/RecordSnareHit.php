@@ -4,6 +4,7 @@ namespace AgentSnare\LaravelSnare\Http\Middleware;
 
 use AgentSnare\LaravelSnare\Jobs\RecordDecoyHit;
 use AgentSnare\LaravelSnare\Models\SnareEvent;
+use AgentSnare\LaravelSnare\Support\SessionKey;
 use Closure;
 use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Http\Request;
@@ -22,8 +23,10 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class RecordSnareHit
 {
-    public function __construct(private readonly Config $config)
-    {
+    public function __construct(
+        private readonly Config $config,
+        private readonly SessionKey $sessionKey,
+    ) {
     }
 
     public function handle(Request $request, Closure $next, string $decoy): Response
@@ -49,7 +52,7 @@ final class RecordSnareHit
             'status' => $response->getStatusCode(),
             'ip' => $ip,
             'user_agent' => $userAgent === null ? null : mb_substr($userAgent, 0, 1000),
-            'session_key' => $this->sessionKey($ip, $userAgent),
+            'session_key' => $this->sessionKey->compute($ip, $userAgent),
         ];
 
         if ($decoy === 'admin_login' && $request->isMethod('POST')) {
@@ -67,20 +70,9 @@ final class RecordSnareHit
     }
 
     /**
-     * A first, simple way to group requests from one visitor: IP + user agent.
-     * File decoys have no session cookie, so Laravel's session id is not
-     * available. v0.3 improves session linking.
-     */
-    private function sessionKey(?string $ip, ?string $userAgent): string
-    {
-        return substr($this->hmac('snare/session', $ip."\0".$userAgent), 0, 32);
-    }
-
-    /**
      * HMAC with SNARE_SECRET, never a plain hash: if a real admin types a real
      * password into the decoy by mistake, the stored value cannot be cracked
-     * offline without the secret. v0.3 compares it with HMACs of the decoys'
-     * fake passwords. The label separates uses of the same secret.
+     * offline without the secret. The label separates uses of the same secret.
      */
     private function hmac(string $label, string $value): string
     {

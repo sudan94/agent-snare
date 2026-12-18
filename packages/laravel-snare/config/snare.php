@@ -30,6 +30,16 @@ return [
     'secret' => env('SNARE_SECRET'),
 
     /*
+    | Honeytokens: fake API keys. Every key of this install starts with the
+    | same prefix, which is how requests using one are recognised. null means
+    | derived from APP_NAME: "Harbor Parts Co." gives "hpc_live_". A custom
+    | prefix may use letters, digits and "_" and must end in "_".
+    */
+    'honeytokens' => [
+        'prefix' => env('SNARE_KEY_PREFIX'),
+    ],
+
+    /*
     | The decoys. Each one can be switched off or moved to another path.
     | A decoy is skipped automatically if the app already has a real route
     | on the same path; `php artisan snare:check` reports such skips.

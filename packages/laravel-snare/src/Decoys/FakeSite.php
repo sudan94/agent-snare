@@ -57,9 +57,13 @@ final class FakeSite
      */
     private const USABLE_NAME = '/^[\p{L}\p{N} .,&()-]{1,60}$/u';
 
+    /** A configured key prefix must look like one: letters, digits, "_", ending in "_". */
+    private const USABLE_PREFIX = '/^[A-Za-z0-9_]{2,19}_$/';
+
     public function __construct(
         private readonly Generator $gen,
         private readonly ?string $realName = null,
+        private readonly ?string $keyPrefix = null,
     ) {
     }
 
@@ -152,6 +156,42 @@ final class FakeSite
     public function mailPassword(): string
     {
         return $this->gen->string(self::SCOPE, 'mail_password', 20, self::ALNUM);
+    }
+
+    /**
+     * Prefix of every honeytoken API key of this install, for example
+     * "hpc_live_" for Harbor Parts Co.: the company's initials (up to 4,
+     * from the slug) + "_live_", like many real vendors' keys. Fewer than
+     * two initials gives "app_live_". A valid configured prefix wins.
+     *
+     * The detection middleware only inspects strings with this prefix, so it
+     * is what makes our keys cheap to recognise.
+     */
+    public function apiKeyPrefix(): string
+    {
+        $configured = (string) $this->keyPrefix;
+        if (preg_match(self::USABLE_PREFIX, $configured) === 1) {
+            return $configured;
+        }
+
+        $initials = '';
+        foreach (explode('-', $this->slug()) as $word) {
+            $initials .= $word[0] ?? '';
+        }
+        $initials = substr($initials, 0, 4);
+
+        return (strlen($initials) >= 2 ? $initials : 'app').'_live_';
+    }
+
+    /**
+     * The app's own "internal API key" shown in the decoys: a honeytoken. It
+     * is derived like every other decoy value, so decoys never need the
+     * database, and detection recognises it by recomputing it.
+     * Never a third-party format (Stripe, AWS, ...): see CLAUDE.md safety rules.
+     */
+    public function internalApiKey(): string
+    {
+        return $this->apiKeyPrefix().$this->gen->string(self::SCOPE, 'internal_api_key', 32, self::ALNUM);
     }
 
     private function privateIp(string $label): string

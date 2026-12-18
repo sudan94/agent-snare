@@ -301,3 +301,11 @@
 - `transcript.py`: the step gets `"text_tool_call": true`, totals get `text_tool_calls`.
 - Tests: the exact v0.2 slip replayed (reminder shown, request not sent, run continues to a real summary); repeated slips stop at max_steps; 5 detected and 8 not-detected shapes; transcript flag and count. 100 attacker tests pass.
 - Effect on comparability: from v0.3 on, a run that slips no longer ends early. Noted for results.md.
+
+## 2026-12-18 · v0.3 · Step 2: session key, canaries, honeytoken API key
+
+- `src/Support/SessionKey.php`: the session key moved out of RecordSnareHit, same formula (a test pins the old value), singleton in the provider.
+- `src/Content/Canary.php`: 12 chars `[a-z2-7]` = head (6, from session key and location) + tail (6, MAC of the head), both via `Generator::string`, so the Python mirror needs nothing new. `isValid()` needs no DB; `locationFor()` finds the location within the current session. Change from plan: one canary per (session, location) instead of per session, so a reflection also says which bait was acted on.
+- `FakeSite::apiKeyPrefix()` (slug initials, max 4, + `_live_`; fallback `app_live_`; config `snare.honeytokens.prefix` / `SNARE_KEY_PREFIX` wins if it looks like a prefix) and `internalApiKey()` (prefix + 32 ALNUM from `@site`).
+- Spec: sections "Session key", "Canaries", "Honeytoken API key" with vectors computed by an independent Python reference.
+- `tests/CanaryTest.php` (25 tests incl. data sets): vectors, stability, validity and location, other session / other install, 9 invalid shapes, 20,000 random words rejected, prefixes, config prefix. 129 tests pass on Laravel 13 and 12.

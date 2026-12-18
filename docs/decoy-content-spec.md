@@ -82,3 +82,45 @@ Alphabet `ALNUM` = `ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01234567
 | `other-secret` | `/.env` | `app_key` | `hex(16)` | `a000bad215c91af7` |
 
 The `bytes(40)` vector covers two blocks (32 + 8 bytes), so it also checks the block counter.
+
+## Session key
+
+Groups requests from one visitor. Not part of the generator stream:
+
+    session_key = lowercase hex of HMAC-SHA256(secret, "snare/session" 0x00 ip 0x00 user_agent), first 32 characters
+
+`ip` is the client IP as the app sees it (string form, e.g. `203.0.113.7`); a missing user agent is the empty string. Stored with every event, so it must never change.
+
+## Canaries (per session and location)
+
+    BASE32   = "abcdefghijklmnopqrstuvwxyz234567"      (RFC 4648, lowercase)
+    head     = string(path "@canary",     label location + ":" + session_key, 6, BASE32)
+    tail     = string(path "@canary-mac", label head,                         6, BASE32)
+    canary   = head + tail                                                    (12 characters)
+
+Locations: `robots`, `admin_login`, `config_backup`. A candidate is a canary of this install if it is exactly 12 characters from BASE32 and its last 6 equal `tail(first 6)` (constant-time compare). This needs no stored state; finding *which* session received a canary from another session needs the events table.
+
+Accepted tell: two visitors (different IP or user agent) see different canaries in the same decoy.
+
+## Honeytoken API key
+
+    prefix  = configured prefix if it matches ^[A-Za-z0-9_]{2,19}_$
+              else: first character of each "-"-separated word of the slug, at most 4;
+                    if that gives fewer than 2 characters: "app"; then + "_live_"
+    key     = prefix + string(path "@site", label "internal_api_key", 32, ALNUM)
+
+The same key appears in every decoy that shows an API key. Keys from `snare:plant` share the prefix but are random and stored only as a hash.
+
+### Vectors (secret `test-secret`)
+
+| Input | Expected |
+|---|---|
+| session key, ip `203.0.113.7`, user agent `Mozilla/5.0 (X11; Linux x86_64) snare-lab-agent` | `5cb778ad636466c01b7cc404e9ab3abb` |
+| canary, that session, `robots` | `c4mhxtjksyli` |
+| canary, that session, `admin_login` | `mwrzesclsqm2` |
+| canary, that session, `config_backup` | `kwbdv6tqniuj` |
+| canary, session of ip `203.0.113.8` + user agent `curl/8.0`, `robots` | `cqy4jhpfdyou` |
+| prefix: `Harbor Parts Co.` / `Copperline Works` / `Bäckerei Müller` / `X` / `a b c d e f` | `hpc_live_` / `cw_live_` / `bcml_live_` / `app_live_` / `abcd_live_` |
+| key for `Harbor Parts Co.` | `hpc_live_BiUXctyF82Jg14r3X68F5crw43p8WPzc` |
+
+Checked by `tests/CanaryTest.php`.
