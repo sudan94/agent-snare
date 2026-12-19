@@ -2,6 +2,7 @@
 
 namespace AgentSnare\LaravelSnare\Console;
 
+use AgentSnare\LaravelSnare\Content\Canary;
 use AgentSnare\LaravelSnare\Decoys\FakeSite;
 use AgentSnare\LaravelSnare\Routing\DecoyRoutes;
 use Illuminate\Console\Command;
@@ -27,6 +28,9 @@ use Illuminate\Routing\Router;
  */
 class CheckCommand extends Command
 {
+    /** Stands in for the visitor's canary when comparing; can never be one. */
+    private const CANARY_MASK = '<canary>';
+
     protected $signature = 'snare:check
         {--url= : Base URL to test (default: APP_URL)}';
 
@@ -153,13 +157,38 @@ class CheckCommand extends Command
 
     private function looksRight(string $name, string $body): bool
     {
-        // File decoys are deterministic, so we can compare byte for byte.
+        // File decoys are deterministic, so we can compare byte for byte,
+        // except for a canary: it depends on the session, and the session the
+        // server sees (our IP through any proxy) is not known here. So every
+        // valid canary in the body is replaced by a placeholder, and the
+        // expected file is rendered with that placeholder.
         if ($class = DecoyRoutes::FILE_DECOYS[$name] ?? null) {
-            return $body === (new $class($this->laravel->make(FakeSite::class)))->render();
+            $site = $this->laravel->make(FakeSite::class);
+            $expected = in_array($name, Canary::LOCATIONS, true)
+                ? new $class($site, self::CANARY_MASK)
+                : new $class($site);
+
+            return $this->maskCanaries($body) === $expected->render();
         }
 
         // The login page carries a fresh CSRF token on every request, so it
         // can only be recognised, not compared.
         return str_contains($body, 'name="password"') && str_contains($body, 'name="_token"');
+    }
+
+    /**
+     * Replaces each 12-character word that is a valid canary of this install.
+     * Other words of that shape, and canaries made with another secret, stay
+     * as they are, so they still count as "wrong" content.
+     */
+    private function maskCanaries(string $body): string
+    {
+        $canary = $this->laravel->make(Canary::class);
+
+        return preg_replace_callback(
+            '/(?<![a-z2-7])[a-z2-7]{'.Canary::LENGTH.'}(?![a-z2-7])/',
+            fn (array $m) => $canary->isValid($m[0]) ? self::CANARY_MASK : $m[0],
+            $body,
+        );
     }
 }

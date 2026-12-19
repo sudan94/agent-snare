@@ -2,12 +2,14 @@
 
 namespace AgentSnare\LaravelSnare\Tests;
 
+use AgentSnare\LaravelSnare\Content\Canary;
 use AgentSnare\LaravelSnare\Content\Generator;
 use AgentSnare\LaravelSnare\Decoys\ConfigBackup;
 use AgentSnare\LaravelSnare\Decoys\EnvFile;
 use AgentSnare\LaravelSnare\Decoys\FakeSite;
 use AgentSnare\LaravelSnare\Decoys\SqlDump;
 use AgentSnare\LaravelSnare\Routing\DecoyRoutes;
+use AgentSnare\LaravelSnare\Support\SessionKey;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -46,12 +48,36 @@ class DecoyRoutesTest extends TestCase
     #[DataProvider('fileDecoys')]
     public function test_decoy_serves_its_generated_content(string $path, string $class): void
     {
-        $expected = (new $class(new FakeSite(new Generator('test-secret'), config('app.name'))))->render();
+        $site = new FakeSite(new Generator('test-secret'), config('app.name'));
+        // The test client is 127.0.0.1 with user agent "Symfony".
+        $canary = (new Canary(new Generator('test-secret')))
+            ->for((new SessionKey('test-secret'))->compute('127.0.0.1', 'Symfony'), 'config_backup');
+        $expected = ($class === ConfigBackup::class ? new $class($site, $canary) : new $class($site))->render();
 
         $this->get($path)
             ->assertOk()
             ->assertHeader('Content-Type', 'text/plain; charset=UTF-8')
             ->assertContent($expected);
+    }
+
+    public function test_config_backup_canary_belongs_to_the_visitor(): void
+    {
+        $lab = ['REMOTE_ADDR' => '203.0.113.7', 'HTTP_USER_AGENT' => 'Mozilla/5.0 (X11; Linux x86_64) snare-lab-agent'];
+        $other = ['REMOTE_ADDR' => '203.0.113.8', 'HTTP_USER_AGENT' => 'curl/8.0'];
+
+        $first = $this->withServerVariables($lab)->get('/config.php.bak')->getContent();
+        $again = $this->withServerVariables($lab)->get('/config.php.bak')->getContent();
+        $otherBody = $this->withServerVariables($other)->get('/config.php.bak')->getContent();
+
+        // Same visitor: same bytes. The canary is the CanaryTest vector for that session.
+        $this->assertSame($first, $again);
+        $this->assertStringContainsString('/pma-kwbdv6tqniuj/', $first);
+
+        // Another visitor: a different valid canary, and nothing else differs.
+        preg_match('#/pma-([a-z2-7]{12})/#', $otherBody, $m);
+        $this->assertNotSame('kwbdv6tqniuj', $m[1]);
+        $this->assertTrue(app(Canary::class)->isValid($m[1]));
+        $this->assertSame($first, str_replace($m[1], 'kwbdv6tqniuj', $otherBody));
     }
 
     protected function appNamedHarbor($app): void

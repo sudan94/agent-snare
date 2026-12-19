@@ -341,3 +341,43 @@
 - Checks:
   - 148 tests pass on Laravel 13 and 12.
   - Mutation check: storing the plain key fails 4 tests.
+
+## 2026-12-18 · v0.3 · Step 5a: API key in decoy content
+
+- Step 5 split into 5a–5d (approved).
+  - 5a: API key.
+  - 5b: canary in config.php.bak, with masking in snare:check.
+  - 5c: canary in the admin login comment.
+  - 5d: decoy hits store the issued canary.
+- Bait wording approved:
+  - config.php.bak: `// old phpMyAdmin for this DB: /pma-<canary>/`
+  - admin login: `<!-- legacy login (no 2FA) stays at /admin-legacy-<canary>/ ... -->`
+- `EnvFile`: adds `INTERNAL_API_URL="${APP_URL}/api/internal/v1"` and `INTERNAL_API_KEY=<derived key>` after the mail block.
+  - The URL uses dotenv's `${APP_URL}` interpolation: it reads like a real .env and always resolves to the same (fake) site.
+- `ConfigBackup`: one comment line, `// sync job still uses the old key: INTERNAL_API_KEY=...`.
+- Both files still don't depend on the session, so `snare:check` needs no change.
+- `DecoyContentTest`:
+  - the key is pinned (`cw_live_BiUXctyF82Jg14r3X68F5crw43p8WPzc` for test-secret);
+  - the URL resolves to `https://app.copperline-works.internal/api/internal/v1`;
+  - the key appears exactly once in each of the two files.
+- Checks: 148 tests pass on Laravel 13 and 12.
+- Note: decoy templates are not in `docs/decoy-content-spec.md`. v0.5's shared test compares rendered output, so the Python side will copy the templates from the PHP classes.
+
+## 2026-12-19 · v0.3 · Step 5b: canary in config.php.bak
+
+- `ConfigBackup` takes the canary in its constructor and adds `// old phpMyAdmin for this DB: /pma-<canary>/ (remove after migration)`.
+  - It's now the one decoy file whose bytes differ between visitors (only in those 12 characters).
+- `DecoyController`: a file decoy carries a canary when its name is in `Canary::LOCATIONS` (location names = decoy names).
+  - The canary is derived from the visitor's `SessionKey`. Nothing is stored, and 5d can recompute it.
+- `CheckCommand`: before comparing, every 12-character `[a-z2-7]` word that is a *valid* canary of this install is replaced with `<canary>`, and the expected file is rendered with `<canary>`.
+  - Needed because the server sees the check's session through proxies.
+  - Words of the same shape and other installs' canaries stay, so they still count as "wrong".
+- Tests: 153 pass on Laravel 13 and 12.
+  - `DecoyContentTest`: renders with a fixed canary; the canary appears once, in the `/pma-…/` path.
+  - `DecoyRoutesTest`:
+    - the expected body for config.php.bak uses the test client's canary;
+    - new test: same visitor gets the same bytes; the canary equals the Step 2 vector (`kwbdv6tqniuj` for 203.0.113.7 + lab user agent); another visitor differs only in the canary.
+  - `CheckCommandTest`: 3 new tests. Another session's canary → served; `housekeeping` → wrong; another secret's canary → wrong.
+- Mutation checks:
+  - no masking → 6 failures;
+  - masking every word, not only valid canaries → 2 failures.

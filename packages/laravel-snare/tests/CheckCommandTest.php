@@ -3,6 +3,10 @@
 namespace AgentSnare\LaravelSnare\Tests;
 
 use AgentSnare\LaravelSnare\Console\CheckCommand;
+use AgentSnare\LaravelSnare\Content\Canary;
+use AgentSnare\LaravelSnare\Content\Generator;
+use AgentSnare\LaravelSnare\Decoys\ConfigBackup;
+use AgentSnare\LaravelSnare\Decoys\FakeSite;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request as ClientRequest;
@@ -61,6 +65,46 @@ class CheckCommandTest extends TestCase
     {
         // e.g. nginx serves a real backup.sql lying in public/.
         $this->fakeWebServer(['/backup.sql' => Http::response("-- a real dump\n", 200)]);
+
+        $this->artisan('snare:check')
+            ->expectsOutputToContain('not the decoy content')
+            ->assertFailed()
+            ->run();
+    }
+
+    /** config.php.bak exactly as served, but with the given canary. */
+    private function configBackupWith(string $canary): void
+    {
+        $body = (new ConfigBackup(app(FakeSite::class), $canary))->render();
+        $this->fakeWebServer(['/config.php.bak' => Http::response($body, 200)]);
+    }
+
+    public function test_config_backup_with_any_sessions_canary_is_served(): void
+    {
+        // The server sees the check through proxies, so its session is unknown:
+        // a canary of any session of this install must be accepted.
+        $this->configBackupWith('kwbdv6tqniuj'); // CanaryTest vector, another session
+
+        $this->artisan('snare:check')
+            ->expectsOutputToContain('All enabled decoys are served')
+            ->assertSuccessful()
+            ->run();
+    }
+
+    public function test_config_backup_with_a_word_instead_of_a_canary_is_wrong(): void
+    {
+        $this->configBackupWith('housekeeping'); // right shape, no valid MAC
+
+        $this->artisan('snare:check')
+            ->expectsOutputToContain('not the decoy content')
+            ->assertFailed()
+            ->run();
+    }
+
+    public function test_config_backup_with_another_installs_canary_is_wrong(): void
+    {
+        $foreign = (new Canary(new Generator('other-secret')))->for(str_repeat('a', 32), 'config_backup');
+        $this->configBackupWith($foreign);
 
         $this->artisan('snare:check')
             ->expectsOutputToContain('not the decoy content')

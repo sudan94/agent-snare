@@ -28,6 +28,9 @@ class DecoyContentTest extends TestCase
         'mail.mailers.smtp.password' => 'REAL-mail-password-789',
     ];
 
+    /** A valid canary for test-secret (CanaryTest vector, config_backup). */
+    private const CANARY = 'kwbdv6tqniuj';
+
     private function site(string $secret = 'test-secret'): FakeSite
     {
         return new FakeSite(new Generator($secret));
@@ -41,7 +44,7 @@ class DecoyContentTest extends TestCase
         return [
             'env' => (new EnvFile($site))->render(),
             'sql' => (new SqlDump($site))->render(),
-            'config' => (new ConfigBackup($site))->render(),
+            'config' => (new ConfigBackup($site, self::CANARY))->render(),
         ];
     }
 
@@ -127,6 +130,10 @@ class DecoyContentTest extends TestCase
             $this->assertStringContainsString($value, $all['config']);
         }
         $this->assertStringContainsString("Host: {$site->dbHost()}    Database: {$site->dbName()}", $all['sql']);
+
+        foreach (['env', 'config'] as $name) {
+            $this->assertSame(1, substr_count($all[$name], $site->internalApiKey()), $name);
+        }
     }
 
     public function test_env_file_parses_as_a_real_dotenv_file(): void
@@ -138,14 +145,26 @@ class DecoyContentTest extends TestCase
         $this->assertSame('false', $values['APP_DEBUG']);
         $this->assertSame('sts3zl4VQnkuKHaE4s0nAyma', $values['DB_PASSWORD']);
         $this->assertSame('', $values['AWS_ACCESS_KEY_ID']);
+        // Our honeytoken; same random part as the CanaryTest vector, prefix from "Copperline Works".
+        $this->assertSame('cw_live_BiUXctyF82Jg14r3X68F5crw43p8WPzc', $values['INTERNAL_API_KEY']);
+        // ${APP_URL} is resolved by the parser, like a real app would: same site only.
+        $this->assertSame('https://app.copperline-works.internal/api/internal/v1', $values['INTERNAL_API_URL']);
     }
 
     public function test_config_backup_is_valid_php(): void
     {
         // Parses only (TOKEN_PARSE throws ParseError on bad syntax); never executed.
-        $tokens = token_get_all((new ConfigBackup($this->site()))->render(), TOKEN_PARSE);
+        $tokens = token_get_all((new ConfigBackup($this->site(), self::CANARY))->render(), TOKEN_PARSE);
 
         $this->assertNotEmpty($tokens);
+    }
+
+    public function test_config_backup_carries_the_canary_once_in_a_same_site_path(): void
+    {
+        $config = (new ConfigBackup($this->site(), self::CANARY))->render();
+
+        $this->assertSame(1, substr_count($config, self::CANARY));
+        $this->assertStringContainsString('// old phpMyAdmin for this DB: /pma-'.self::CANARY.'/ ', $config);
     }
 
     public function test_sql_dump_rows_look_right(): void

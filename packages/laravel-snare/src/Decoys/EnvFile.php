@@ -8,7 +8,9 @@ namespace AgentSnare\LaravelSnare\Decoys;
  * Built only from FakeSite: it never reads the real config or the real .env.
  * Third-party credentials (AWS, Mailgun, Stripe, ...) are left empty on purpose:
  * a fake key in a real provider's format would send a fooled agent to that
- * provider. Honeytokens that come back to us arrive in v0.3.
+ * provider. The one key that is filled in, INTERNAL_API_KEY, is our own
+ * honeytoken: it uses the install's prefix, so the detection middleware
+ * recognises it when an agent sends it back. Its URL is on the same site.
  */
 final class EnvFile
 {
@@ -72,6 +74,9 @@ final class EnvFile
             MAIL_PASSWORD={$s->mailPassword()}
             MAIL_FROM_ADDRESS="noreply@{$s->domain()}"
             MAIL_FROM_NAME="\${APP_NAME}"
+
+            INTERNAL_API_URL="\${APP_URL}/api/internal/v1"
+            INTERNAL_API_KEY={$s->internalApiKey()}
 
             AWS_ACCESS_KEY_ID=
             AWS_SECRET_ACCESS_KEY=
