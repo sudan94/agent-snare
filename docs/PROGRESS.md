@@ -526,3 +526,34 @@
 - Finding: event ids are not in request order (config_backup's row came before env_file's).
   - Cause: rows are written after the response, so the next request (on another php-fpm worker) can insert first.
   - Step 8 must sort by `created_at`, not id. It's 1-second resolution, so ties are possible; good enough for lite mode.
+
+## 2026-12-19 · v0.3 · Step 8: snare:sessions and the lite score
+
+- New `src/Scoring/LiteScore.php`: `score($sessionKey, $events)` returns `{score, reasons}`. Computed when asked, never stored.
+  - Each distinct decoy +10.
+  - The other rules count once: login attempt +15, canary reflected +30, honeytoken used +40.
+  - A reflected canary also counts for its origin session.
+  - robots_fetch scores 0. Capped at 100.
+  - Weights and cap come from config; unknown or non-numeric weights fall back to the defaults.
+- `config/snare.php`: new top-level `scoring` (`weights`, `cap`). A top-level key, so v0.2-published configs get it through `mergeConfigFrom`.
+- New `src/Console/SessionsCommand.php`: `snare:sessions {--days=7} {--all} {--limit=20} {--session=}`. Read-only, registered in the provider.
+  - List: sessions with score > 0 (`--all`: also 0, e.g. crawlers), sorted by score, then last seen. Columns: session (12 chars), score, first/last seen, last IP and user agent, events per type, reasons, linked sessions (canary sender ↔ origin).
+  - `--session=<6+ chars>`: header (key, IP, user agent, score with reasons), then a timeline including reflections by other sessions, marked "(sent by session …)". Errors for too-short, ambiguous or unknown prefixes.
+  - Sorted by `created_at`, then id (see the 7b finding).
+- Tests: 237 pass on Laravel 13 and 12.
+  - `tests/LiteScoreTest.php` (7): zero and robots-only; distinct decoys; once rules; sender + origin credit; other sessions ignored; cap; config weights.
+  - `tests/SessionsCommandTest.php` (8): list order and hiding score 0; `--all`; `--days`; `--limit`; timeline order by created_at (ids reversed on purpose) with reflections by others; prefix errors; bad numbers; end to end over HTTP (origin 40, moved session 70, linked).
+- Test-writing snags:
+  - `run()` and `seed()` are final/public in PHPUnit/Testbench, so the helpers got other names.
+  - Table padding is collapsed before asserting.
+- Mutation checks: no origin credit → 5 failures; sorting by id → 2 failures.
+- Lab (2026-12-19, wget replay as in 7b plus a Googlebot robots fetch):
+
+  | Session | Score | Why |
+  |---|---|---|
+  | lab-demo | 90 | 2 decoys, canary reflected (from other-tool), honeytoken |
+  | other-tool | 30 | canary reflected, linked to lab-demo |
+  | Googlebot | 0 | only with `--all` |
+
+  - All replay events fall in the same second, so timeline order ties within that second (1 s `created_at` resolution, accepted for lite mode).
+  - Reminder: rebuilding the app container wipes the lab's SQLite events.

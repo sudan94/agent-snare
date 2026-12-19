@@ -50,6 +50,22 @@ return [
     ],
 
     /*
+    | Lite-mode session score, shown by `php artisan snare:sessions`. Each
+    | rule counts once per session, except decoys (once per distinct decoy).
+    | A reflected canary also counts for the session that received it.
+    | robots.txt fetches score nothing. The total is capped.
+    */
+    'scoring' => [
+        'weights' => [
+            'decoy' => 10,
+            'login_attempt' => 15,
+            'canary_reflected' => 30,
+            'honeytoken_used' => 40,
+        ],
+        'cap' => 100,
+    ],
+
+    /*
     | robots.txt, served by Laravel. It lists every decoy path under Disallow
     | (so well-behaved crawlers never touch them) plus one path containing the
     | visitor's canary. Fetches are logged as robots_fetch.
