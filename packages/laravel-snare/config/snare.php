@@ -40,6 +40,16 @@ return [
     ],
 
     /*
+    | Detection: a global middleware that watches every request for our bait
+    | coming back (the decoys' API key, planted keys, canaries, the fake
+    | domain) and logs honeytoken_used / canary_reflected. It runs no database
+    | query on the request path; events are written after the response.
+    */
+    'detection' => [
+        'enabled' => (bool) env('SNARE_DETECTION', true),
+    ],
+
+    /*
     | robots.txt, served by Laravel. It lists every decoy path under Disallow
     | (so well-behaved crawlers never touch them) plus one path containing the
     | visitor's canary. Fetches are logged as robots_fetch.

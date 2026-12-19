@@ -8,8 +8,10 @@ use AgentSnare\LaravelSnare\Console\PlantCommand;
 use AgentSnare\LaravelSnare\Content\Canary;
 use AgentSnare\LaravelSnare\Content\Generator;
 use AgentSnare\LaravelSnare\Decoys\FakeSite;
+use AgentSnare\LaravelSnare\Http\Middleware\DetectSnareTokens;
 use AgentSnare\LaravelSnare\Routing\DecoyRoutes;
 use AgentSnare\LaravelSnare\Support\SessionKey;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -82,6 +84,15 @@ class SnareServiceProvider extends ServiceProvider
         // cache file (route:cache boots the app fully), so we add nothing.
         if (! $this->app->routesAreCached()) {
             $this->app->booted(fn ($app) => $app->make(DecoyRoutes::class)->register());
+        }
+
+        // Detection watches every request, not only decoy routes: a stolen key
+        // is sent to the app's real API, a canary to a path that does not exist.
+        // In a web request the HTTP kernel already exists here, but it builds
+        // its middleware pipeline only after booting the providers, so pushing
+        // now still takes effect. The middleware itself checks the switches.
+        if ($this->app->bound(HttpKernel::class)) {
+            $this->app->make(HttpKernel::class)->pushMiddleware(DetectSnareTokens::class);
         }
 
         if ($this->app->runningInConsole()) {

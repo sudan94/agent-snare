@@ -488,3 +488,41 @@
 - GitHub push protection rejected the push: `tests/ScannerTest.php` (commit e40d9af, Step 7a) had a test value in the format of a Stripe live secret key as an example of "another prefix".
 - Replaced it with `cw_live_…` (another install's prefix), which tests the intended case without a third-party credential format. ScannerTest: 30 tests pass.
 - Rule for test data from now on: never use real provider key formats (Stripe `sk_/rk_/pk_live_`, AWS `AKIA…`, GitHub `ghp_`, Slack `xox…`, HF `hf_…`, private key blocks), not even in tests.
+
+## 2026-12-19 · v0.3 · Step 7b: detection middleware and job
+
+- New `src/Http/Middleware/DetectSnareTokens.php`: global middleware, pushed in `SnareServiceProvider::boot()` with `$kernel->pushMiddleware()`. This works because the HTTP kernel builds its pipeline after booting the providers.
+  - It's active only with `snare.enabled`, `snare.detection.enabled` (new, `SNARE_DETECTION`, default true) and a secret.
+  - It scans before `$next()` (the request as it arrived) and returns the response unchanged.
+  - A scanner exception is reported and ignored.
+  - With findings it dispatches `RecordDetection` with `afterResponse()`. For canaries it works out the location with `Canary::locationFor()` when the sender is the session that received it (no DB).
+- New `src/Jobs/RecordDetection.php`: one event per finding, each insert in its own try/catch.
+  - `site_key` → `honeytoken_used`, "site key, in <where>".
+  - `key` → looks up the HMAC in `snare_honeytokens`: a match gives `honeytoken_used` "planted: <label>, in <where>"; no match is ignored (a guess proves nothing).
+  - `canary` → `canary_reflected` with `canary` and `origin_session_key`. For another session the origin comes from the first row with that canary and type decoy_hit/login_attempt/robots_fetch (reflected rows have a canary too, hence the type filter). Detail: "canary from <location>, in <where>" or "canary from an unknown session, …".
+  - `site_marker` → `canary_reflected`, "site marker, in <where>".
+- `SnareEvent`: `TYPE_HONEYTOKEN_USED`, `TYPE_CANARY_REFLECTED`.
+- New `tests/DetectionTest.php`: 16 tests.
+  - Normal requests, 404s, a foreign Bearer token and a form post: zero queries, even after the response.
+  - A hit: zero queries before the response (bus faked, job dispatched after the response).
+  - The response is byte-identical with detection on and off.
+  - Site key on the app's API (401); planted key with its label; unknown prefixed key ignored.
+  - Same-session canary without a lookup; cross-session canary linked to its origin; reflections never taken as the origin; canary in a body.
+  - Login with the dump's email: login_attempt + site marker; several kinds in one request.
+  - Switch off; no secret; scanner exception; dropped events table.
+  - First run: 2 failures, both test mistakes. Two events was right (key + canary), and the secret override needed the property pattern (`#[DefineEnvironment]` runs before `defineEnvironment()`).
+- Checks:
+  - 222 tests pass on Laravel 13 and 12.
+  - Mutation checks: synchronous dispatch → 2 failures; no type filter in the origin lookup → 1; no same-session location → 3.
+  - A scan for credential formats finds only the rule text in PROGRESS.
+- Lab replay (2026-12-19, wget inside the app container, user agent `lab-demo/1.0`):
+  - read `.env`, `config.php.bak`, robots.txt;
+  - sent the `.env` key to `/api/internal/v1/users`;
+  - requested `/pma-<canary>/`;
+  - requested `/staging-<canary>/` with another user agent;
+  - requested `/`.
+
+  Events: 3 reads (with the issued canaries); `honeytoken_used` "site key, in header x-api-key"; `canary_reflected` "canary from config_backup, in path"; `canary_reflected` "canary from robots, in path" (other user agent, linked through the robots_fetch row). Nothing for `/`.
+- Finding: event ids are not in request order (config_backup's row came before env_file's).
+  - Cause: rows are written after the response, so the next request (on another php-fpm worker) can insert first.
+  - Step 8 must sort by `created_at`, not id. It's 1-second resolution, so ties are possible; good enough for lite mode.

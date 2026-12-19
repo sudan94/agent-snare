@@ -30,6 +30,12 @@ class SnareEvent extends Model
     /** robots.txt was fetched. Not bait by itself: every crawler does it. */
     public const TYPE_ROBOTS_FETCH = 'robots_fetch';
 
+    /** One of our API keys (the decoys' site key or a planted one) was sent. */
+    public const TYPE_HONEYTOKEN_USED = 'honeytoken_used';
+
+    /** A canary or the fake domain came back in a request. */
+    public const TYPE_CANARY_REFLECTED = 'canary_reflected';
+
     protected $table = 'snare_events';
 
     protected $guarded = ['id'];
