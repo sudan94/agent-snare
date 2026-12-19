@@ -381,3 +381,17 @@
 - Mutation checks:
   - no masking → 6 failures;
   - masking every word, not only valid canaries → 2 failures.
+
+## 2026-12-19 · v0.3 · Step 5c: canary in the admin login
+
+- `admin-login.blade.php`: new HTML comment just before the form: `<!-- legacy login (no 2FA) stays at /admin-legacy-{{ $canary }}/ until the SSO switch -->`.
+  - It's a plain HTML comment, so it reaches the browser; a Blade `{{-- --}}` comment would be stripped at compile time.
+- `FakeAdminController::show()` gets `Request`, `Canary` and `SessionKey` and passes `canary` (location `admin_login`) to the view. A failed POST redirects back to `show()`, so the error page has the same canary.
+- `snare:check` is unchanged: it only recognises the login page, because the CSRF token changes on every request.
+- `FakeAdminTest`: 2 new tests.
+  - The lab session gets the Step 2 vector `mwrzesclsqm2`; another session gets a different canary that `locationFor()` maps to `admin_login`.
+  - The error page after a failed login still has the canary.
+  - The existing tests still pass: no DB/auth access, and the page doesn't contain "snare".
+- Checks:
+  - 155 tests pass on Laravel 13 and 12.
+  - Mutation check: location `robots` instead of `admin_login` → 2 failures.

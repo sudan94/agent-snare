@@ -33,6 +33,7 @@
         <div class="error" role="alert">{{ $errors->first() }}</div>
     @endif
 
+    <!-- legacy login (no 2FA) stays at /admin-legacy-{{ $canary }}/ until the SSO switch -->
     <form method="POST" action="{{ url()->current() }}">
         @csrf
         <label for="email">Email</label>

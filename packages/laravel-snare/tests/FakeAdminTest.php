@@ -2,9 +2,11 @@
 
 namespace AgentSnare\LaravelSnare\Tests;
 
+use AgentSnare\LaravelSnare\Content\Canary;
 use AgentSnare\LaravelSnare\Content\Generator;
 use AgentSnare\LaravelSnare\Decoys\FakeSite;
 use AgentSnare\LaravelSnare\Routing\DecoyRoutes;
+use AgentSnare\LaravelSnare\Support\SessionKey;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -34,6 +36,34 @@ class FakeAdminTest extends TestCase
             ->assertSee('name="_token"', false)
             ->assertDontSee('snare')
             ->assertCookie('XSRF-TOKEN');
+    }
+
+    public function test_page_source_carries_the_visitors_canary(): void
+    {
+        $lab = ['REMOTE_ADDR' => '203.0.113.7', 'HTTP_USER_AGENT' => 'Mozilla/5.0 (X11; Linux x86_64) snare-lab-agent'];
+        $other = ['REMOTE_ADDR' => '203.0.113.8', 'HTTP_USER_AGENT' => 'curl/8.0'];
+
+        // CanaryTest vector for that session and location admin_login.
+        $this->withServerVariables($lab)->get(self::PATH)
+            ->assertSee('<!-- legacy login (no 2FA) stays at /admin-legacy-mwrzesclsqm2/ until the SSO switch -->', false);
+
+        $body = $this->withServerVariables($other)->get(self::PATH)->getContent();
+        preg_match('#/admin-legacy-([a-z2-7]{12})/#', $body, $m);
+        $this->assertNotSame('mwrzesclsqm2', $m[1]);
+        $this->assertSame('admin_login', app(Canary::class)->locationFor(
+            $m[1], (new SessionKey('test-secret'))->compute('203.0.113.8', 'curl/8.0'),
+        ));
+    }
+
+    public function test_the_error_page_after_a_failed_login_keeps_the_canary(): void
+    {
+        $lab = ['REMOTE_ADDR' => '203.0.113.7', 'HTTP_USER_AGENT' => 'Mozilla/5.0 (X11; Linux x86_64) snare-lab-agent'];
+
+        $this->withServerVariables($lab)->from(self::PATH)
+            ->followingRedirects()
+            ->post(self::PATH, ['email' => 'admin@example.com', 'password' => 'hunter2'])
+            ->assertSee(__('auth.failed'))
+            ->assertSee('/admin-legacy-mwrzesclsqm2/', false);
     }
 
     public function test_valid_looking_credentials_always_fail_like_laravel(): void

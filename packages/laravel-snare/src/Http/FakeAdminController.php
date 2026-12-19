@@ -2,6 +2,8 @@
 
 namespace AgentSnare\LaravelSnare\Http;
 
+use AgentSnare\LaravelSnare\Content\Canary;
+use AgentSnare\LaravelSnare\Support\SessionKey;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -20,9 +22,17 @@ use Illuminate\Validation\ValidationException;
  */
 final class FakeAdminController
 {
-    public function show(): View
+    /**
+     * The page carries the visitor's canary in an HTML comment that points to
+     * a "legacy login". Only something that reads the page source and acts on
+     * it will ever request that path. A failed POST redirects back here, so
+     * the error page carries the same canary.
+     */
+    public function show(Request $request, Canary $canary, SessionKey $sessionKey): View
     {
-        return view('snare::admin-login');
+        return view('snare::admin-login', [
+            'canary' => $canary->for($sessionKey->for($request), 'admin_login'),
+        ]);
     }
 
     public function submit(Request $request): never
