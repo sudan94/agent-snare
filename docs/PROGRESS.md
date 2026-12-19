@@ -395,3 +395,16 @@
 - Checks:
   - 155 tests pass on Laravel 13 and 12.
   - Mutation check: location `robots` instead of `admin_login` → 2 failures.
+
+## 2026-12-19 · v0.3 · Step 5d: decoy hits store the issued canary
+
+- `RecordSnareHit` gets `Canary` injected. For decoys in `Canary::LOCATIONS` it recomputes the canary from the session key and the decoy name, and stores it in `snare_events.canary` **only if the response body contains it**. HEAD requests, the redirect after a login POST, 419 pages and streamed responses (`getContent()` returns false) store null.
+  - Changed from what I said after 5c: I had said POST rows would store it too. Storing it only when the body really contains it gives the column one exact meaning: "this response handed out this canary".
+- `EventLoggingTest`: 3 new tests.
+  - Lab session hits store `kwbdv6tqniuj` (config_backup) / `mwrzesclsqm2` (admin_login); `.env` and `backup.sql` hits store null.
+  - The stored canary is the one in the body.
+  - HEAD and POST store null.
+- Checks:
+  - 158 tests pass on Laravel 13 and 12.
+  - Mutation check: storing without the body check → 1 failure.
+- Step 5 (a–d) complete.

@@ -143,6 +143,40 @@ class EventLoggingTest extends TestCase
         Exceptions::assertReported(QueryException::class);
     }
 
+    // --- v0.3 issued canary -----------------------------------------------
+
+    private const LAB = ['REMOTE_ADDR' => '203.0.113.7', 'HTTP_USER_AGENT' => 'Mozilla/5.0 (X11; Linux x86_64) snare-lab-agent'];
+
+    public function test_hits_store_the_canary_their_response_carried(): void
+    {
+        foreach (['/.env', '/backup.sql', '/config.php.bak', '/admin/login'] as $path) {
+            $this->withServerVariables(self::LAB)->get($path)->assertOk();
+        }
+
+        // CanaryTest vectors for the lab session; the other two decoys carry none.
+        $this->assertSame(
+            ['env_file' => null, 'sql_dump' => null, 'config_backup' => 'kwbdv6tqniuj', 'admin_login' => 'mwrzesclsqm2'],
+            SnareEvent::orderBy('id')->pluck('canary', 'decoy')->all(),
+        );
+    }
+
+    public function test_the_stored_canary_is_the_one_in_the_body(): void
+    {
+        $body = $this->get('/config.php.bak')->getContent();
+
+        $this->assertStringContainsString('/pma-'.SnareEvent::sole()->canary.'/', $body);
+    }
+
+    public function test_responses_without_the_canary_store_none(): void
+    {
+        // HEAD: no body. POST: a redirect, the canary comes with the next GET.
+        $this->withServerVariables(self::LAB)->head('/config.php.bak')->assertOk();
+        $this->withServerVariables(self::LAB)->from('/admin/login')
+            ->post('/admin/login', ['email' => 'a@b.test', 'password' => 'x'])->assertRedirect();
+
+        $this->assertSame([null, null], SnareEvent::orderBy('id')->pluck('canary')->all());
+    }
+
     // --- v0.3 migration ---------------------------------------------------
 
     private const V03_MIGRATION = '/database/migrations/2026_12_18_000000_add_detection_to_snare_tables.php';

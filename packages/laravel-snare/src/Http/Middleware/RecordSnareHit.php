@@ -2,6 +2,7 @@
 
 namespace AgentSnare\LaravelSnare\Http\Middleware;
 
+use AgentSnare\LaravelSnare\Content\Canary;
 use AgentSnare\LaravelSnare\Jobs\RecordDecoyHit;
 use AgentSnare\LaravelSnare\Models\SnareEvent;
 use AgentSnare\LaravelSnare\Support\SessionKey;
@@ -26,6 +27,7 @@ final class RecordSnareHit
     public function __construct(
         private readonly Config $config,
         private readonly SessionKey $sessionKey,
+        private readonly Canary $canary,
     ) {
     }
 
@@ -43,6 +45,7 @@ final class RecordSnareHit
     {
         $ip = $request->ip();
         $userAgent = $request->userAgent();
+        $sessionKey = $this->sessionKey->compute($ip, $userAgent);
 
         $attributes = [
             'type' => SnareEvent::TYPE_DECOY_HIT,
@@ -52,7 +55,8 @@ final class RecordSnareHit
             'status' => $response->getStatusCode(),
             'ip' => $ip,
             'user_agent' => $userAgent === null ? null : mb_substr($userAgent, 0, 1000),
-            'session_key' => $this->sessionKey->compute($ip, $userAgent),
+            'session_key' => $sessionKey,
+            'canary' => $this->issuedCanary($decoy, $sessionKey, $response),
         ];
 
         if ($decoy === 'admin_login' && $request->isMethod('POST')) {
@@ -67,6 +71,27 @@ final class RecordSnareHit
         }
 
         return $attributes;
+    }
+
+    /**
+     * The canary this response handed out, or null.
+     *
+     * Recomputed, not passed along by the controller: it depends only on the
+     * session and the decoy (location names = decoy names). Stored only if the
+     * body really contains it, so a HEAD request, a redirect after a login
+     * POST or a 419 page store null. Detection (Step 7) looks a reflected
+     * canary up in this column to find the session that received it.
+     */
+    private function issuedCanary(string $decoy, string $sessionKey, Response $response): ?string
+    {
+        if (! in_array($decoy, Canary::LOCATIONS, true)) {
+            return null;
+        }
+
+        $canary = $this->canary->for($sessionKey, $decoy);
+        $body = $response->getContent(); // false for streamed responses
+
+        return is_string($body) && str_contains($body, $canary) ? $canary : null;
     }
 
     /**
