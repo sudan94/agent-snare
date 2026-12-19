@@ -459,3 +459,32 @@
 
   - `robots_fetch` rows hold the canary (check user agent: `lazluu7l5t7g`, wget: `vrqfil4okpo6`).
 - Lab left running with the default config.
+
+## 2026-12-19 · v0.3 · Step 7a: Scanner
+
+- Step 7 split into 7a (Scanner, no DB, no events) and 7b (global middleware + after-response job).
+- Decisions approved: Referer is ignored; the middleware is global (`pushMiddleware`) with a `snare.detection.enabled` switch (7b).
+- New `src/Detection/Finding.php`: readonly value object (kind, token, where). Kinds: `site_key`, `key` (prefix match, a planted key if its hash is stored; checked in 7b), `canary`, `site_marker`.
+- New `src/Detection/Scanner.php`: `scan(Request)` returns at most one finding per (kind, token), with the first place found.
+  - Places: decoded path, decoded query, every header except Referer (a Basic auth value is also base64-decoded), and the body up to 64 KB.
+  - Form-urlencoded bodies are URL-decoded. For multipart, where the raw body is empty, the parsed fields are scanned as JSON.
+  - Keys: `(?<![A-Za-z0-9_])<prefix>[A-Za-z0-9]{32}(?![A-Za-z0-9])`, in every place, not only auth headers (extends the plan: agents also send `?api_key=` or JSON).
+  - Canaries: whole 12-character `[a-z2-7]` words, checked with `Canary::isValid`, at most 1000 checks per request.
+  - Site marker: case-insensitive `<slug>.internal`.
+  - No DB, no files, the request is not changed.
+- New `tests/ScannerTest.php`: 30 tests.
+  - Canary in each of 6 places; 5 non-canary words; another install's canary.
+  - Referer ignored; dedupe; body limit; candidate cap.
+  - Site key in 5 places; a prefix-only candidate; 4 non-keys.
+  - Site marker in a urlencoded form post; all kinds together; zero queries and the request unchanged.
+- Checks:
+  - 206 tests pass on Laravel 13 and 12.
+  - Mutation checks: Referer scanned → 1 failure; no body limit → 1 failure.
+- Timing (PHP 8.4 in the test container, means over repeats): typical GET 0.04 ms; 64 KB text body 0.55 ms; 64 KB of canary-shaped words (worst case, capped at 1000 HMACs) 6.2 ms.
+- Open: reading the raw body uses `getContent()`, which loads the whole body into memory. Laravel does that anyway for JSON/form input; large bodies are bounded by the web server's `client_max_body_size`.
+
+## 2026-12-19 · v0.3 · Fix: push blocked by GitHub secret scanning
+
+- GitHub push protection rejected the push: `tests/ScannerTest.php` (commit e40d9af, Step 7a) had a test value in the format of a Stripe live secret key as an example of "another prefix".
+- Replaced it with `cw_live_…` (another install's prefix), which tests the intended case without a third-party credential format. ScannerTest: 30 tests pass.
+- Rule for test data from now on: never use real provider key formats (Stripe `sk_/rk_/pk_live_`, AWS `AKIA…`, GitHub `ghp_`, Slack `xox…`, HF `hf_…`, private key blocks), not even in tests.
