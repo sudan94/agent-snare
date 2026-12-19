@@ -2,6 +2,7 @@
 
 namespace AgentSnare\LaravelSnare\Console;
 
+use AgentSnare\LaravelSnare\Routing\DecoyRoutes;
 use Illuminate\Console\Command;
 
 /**
@@ -11,7 +12,8 @@ use Illuminate\Console\Command;
  *   1. SNARE_SECRET in .env (an existing secret is never replaced)
  *   2. config/snare.php published (an existing copy is never overwritten)
  *   3. our migration run (only ours, not the app's other pending ones)
- *   4. the nginx snippet printed, so dotfile decoys like /.env reach Laravel
+ *   4. the nginx snippet printed, so dotfile decoys like /.env and robots.txt
+ *      reach Laravel
  */
 class InstallCommand extends Command
 {
@@ -132,8 +134,15 @@ class InstallCommand extends Command
             }
         }
 
+        // nginx serves public/robots.txt itself (try_files finds the file),
+        // so our route would never be asked.
+        $robots = (bool) config('snare.robots.enabled');
+        if ($robots) {
+            $paths[] = DecoyRoutes::ROBOTS_PATH;
+        }
+
         if ($paths === []) {
-            $this->components->info('No dotfile decoys enabled, no nginx change needed.');
+            $this->components->info('No dotfile decoys or robots.txt enabled, no nginx change needed.');
 
             return;
         }
@@ -141,7 +150,7 @@ class InstallCommand extends Command
         $this->newLine();
         $this->line('Add this to your nginx server block, then reload nginx:');
         $this->newLine();
-        $this->line('    # laravel-snare: let decoy dotfiles reach Laravel');
+        $this->line('    # laravel-snare: let decoy dotfiles and robots.txt reach Laravel');
 
         foreach ($paths as $path) {
             $this->line("    location = {$path} {");
@@ -150,6 +159,46 @@ class InstallCommand extends Command
         }
 
         $this->newLine();
-        $this->line('Apache with Laravel\'s default public/.htaccess usually needs no change.');
+        $this->line('Apache with Laravel\'s default public/.htaccess needs no change for dotfiles.');
+
+        if ($robots) {
+            $this->explainStaticRobots();
+        }
+    }
+
+    /**
+     * Our robots.txt replaces public/robots.txt. The file is never changed
+     * here; we only say what it means and which of its lines would be lost.
+     */
+    private function explainStaticRobots(): void
+    {
+        $file = public_path('robots.txt');
+        if (! is_file($file)) {
+            return;
+        }
+
+        $lines = array_values(array_filter(
+            array_map('trim', preg_split('/\R/', (string) file_get_contents($file))),
+            fn (string $line) => $line !== '' && ! str_starts_with($line, '#'),
+        ));
+
+        // Laravel's skeleton ships "User-agent: *" + an empty "Disallow:",
+        // which allows everything: nothing worth moving. Anything beyond that
+        // is listed with all its lines, User-agent included, because a
+        // Disallow line outside a User-agent group is invalid.
+        $default = ['user-agent:*', 'disallow:'];
+        $hasRules = array_filter($lines, fn (string $line) => ! in_array(strtolower(preg_replace('/\s+/', '', $line)), $default, true));
+        $rules = $hasRules === [] ? [] : $lines;
+
+        $this->newLine();
+        $this->line('public/robots.txt exists. With the snippet above, Laravel answers /robots.txt');
+        $this->line('instead. Apache and other servers serve the file first: remove it there.');
+
+        if ($rules !== []) {
+            $this->components->warn('public/robots.txt has its own rules. Move them into config/snare.php, robots.extra:');
+            foreach ($rules as $line) {
+                $this->line('    '.var_export($line, true).',');
+            }
+        }
     }
 }

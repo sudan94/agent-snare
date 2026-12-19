@@ -25,6 +25,8 @@ class InstallCommandTest extends TestCase
         $this->envDir = sys_get_temp_dir().'/snare-install-'.bin2hex(random_bytes(4));
         mkdir($this->envDir);
         $this->app->useEnvironmentPath($this->envDir);
+        // The same folder as public/, for the robots.txt tests.
+        $this->app->usePublicPath($this->envDir);
 
         $this->removePublishedConfig();
     }
@@ -38,6 +40,7 @@ class InstallCommandTest extends TestCase
         }
         @rmdir($this->envDir.'/migrations');
         @unlink($this->envDir.'/.env');
+        @unlink($this->envDir.'/robots.txt');
         @rmdir($this->envDir);
 
         parent::tearDown();
@@ -204,14 +207,58 @@ class InstallCommandTest extends TestCase
             ->run();
     }
 
-    public function test_no_snippet_without_dotfile_decoys(): void
+    public function test_no_snippet_without_dotfile_decoys_and_robots(): void
+    {
+        $this->writeEnv('');
+        config(['snare.decoys.env_file.enabled' => false, 'snare.robots.enabled' => false]);
+        file_put_contents($this->envDir.'/robots.txt', "Disallow: /private/\n");
+
+        $this->artisan('snare:install')
+            ->expectsOutputToContain('no nginx change needed')
+            ->doesntExpectOutputToContain('location =')
+            ->assertSuccessful()
+            ->run();
+    }
+
+    public function test_robots_line_is_in_the_snippet(): void
     {
         $this->writeEnv('');
         config(['snare.decoys.env_file.enabled' => false]);
 
         $this->artisan('snare:install')
-            ->expectsOutputToContain('no nginx change needed')
-            ->doesntExpectOutputToContain('location =')
+            ->expectsOutputToContain('location = /robots.txt {')
+            ->doesntExpectOutputToContain('public/robots.txt exists')
+            ->assertSuccessful()
+            ->run();
+    }
+
+    public function test_skeleton_robots_file_is_mentioned_without_rules_to_move(): void
+    {
+        $this->writeEnv('');
+        // Laravel's skeleton file: allows everything.
+        file_put_contents($this->envDir.'/robots.txt', "User-agent: *\nDisallow:\n");
+
+        $this->artisan('snare:install')
+            ->expectsOutputToContain('public/robots.txt exists')
+            ->doesntExpectOutputToContain('has its own rules')
+            ->assertSuccessful()
+            ->run();
+
+        $this->assertFileExists($this->envDir.'/robots.txt'); // never touched
+    }
+
+    public function test_robots_file_rules_are_listed_for_the_config(): void
+    {
+        $this->writeEnv('');
+        file_put_contents($this->envDir.'/robots.txt', "# ours\nUser-agent: *\nDisallow: /private/\n\nSitemap: https://shop.test/sitemap.xml\n");
+
+        $this->artisan('snare:install')
+            ->expectsOutputToContain('has its own rules')
+            ->expectsOutputToContain("'Disallow: /private/',")
+            ->expectsOutputToContain("'Sitemap: https://shop.test/sitemap.xml',")
+            // Kept: in extra, a Disallow line needs its User-agent group.
+            ->expectsOutputToContain("'User-agent: *',")
+            ->doesntExpectOutputToContain("'# ours',")
             ->assertSuccessful()
             ->run();
     }

@@ -433,3 +433,29 @@
   - 167 tests pass on Laravel 13 and 12.
   - Mutation check: using `registered()` instead of the router → 1 failure.
 - Note: nginx `try_files` serves `public/robots.txt` before Laravel, so the route only gets traffic once 6b's snippet is in place. `php artisan serve` also serves the static file first.
+
+## 2026-12-19 · v0.3 · Step 6b: robots.txt in install and check, lab nginx
+
+- `snare:install`:
+  - When robots is enabled, the snippet includes `location = /robots.txt { rewrite ^ /index.php last; }`. The heading now says "dotfiles and robots.txt".
+  - If `public/robots.txt` exists, it says Laravel answers instead with the snippet, and that Apache/other servers serve the file first (remove it there). The file is never changed.
+  - If the file has rules beyond the skeleton default (`User-agent: *` + empty `Disallow:`), it warns and prints all non-comment lines as PHP strings for `robots.extra`. User-agent lines are kept, because a Disallow outside a group is invalid. (My first version dropped them; fixed before finishing.)
+- `snare:check`:
+  - robots.txt joins the loop as an extra entry `robots` (off / skipped / blocked / error / unreachable as for decoys). Its routed path is found by route name `snare.robots`.
+  - It counts as served if it has a `Disallow:` line for each routed decoy and a `/staging-<canary>/` line whose canary is valid for this install. Otherwise it's "wrong (public/robots.txt served by the web server?)".
+  - The failure hint also mentions a wrong robots.txt.
+- Lab: `nginx/default.conf` and `nginx/forge-snare.conf` get the robots.txt location; `forge.conf` stays as the "no snippet" case. (The plan had this in Step 9.)
+- Tests: 176 pass on Laravel 13 and 12.
+  - `CheckCommandTest` updated (5 requests, robots row) plus 6 new tests: static file → wrong; missing decoy line → wrong; `housekeeping` canary → wrong; another session's canary plus extra lines → served; robots off; app's own robots route skipped.
+  - `InstallCommandTest` uses `usePublicPath` (temp dir) and adds 3 tests: robots line in the snippet; skeleton file mentioned with no rules; custom rules listed.
+  - Mutation check: robots canary not validated → 1 failure.
+- Lab check (2026-12-19), `snare:check --url=http://nginx`:
+
+  | nginx config | Result |
+  |---|---|
+  | default | all 5 served, exit 0 |
+  | forge | env_file blocked 403, robots wrong (static file), exit 1 |
+  | forge-snare | all served |
+
+  - `robots_fetch` rows hold the canary (check user agent: `lazluu7l5t7g`, wget: `vrqfil4okpo6`).
+- Lab left running with the default config.

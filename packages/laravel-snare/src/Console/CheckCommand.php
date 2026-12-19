@@ -17,7 +17,7 @@ use Illuminate\Routing\Router;
  * answer /.env with 403 itself (see snare:install). So this command asks
  * the app from the outside, over real HTTP, the same way an attacker would.
  *
- * Results per decoy:
+ * Results per decoy (and for robots.txt, which must reach Laravel too):
  *   served       the decoy answered with exactly the content we expect
  *   blocked      the web server answered 403/404/... before Laravel did
  *   wrong        HTTP 200, but different content (e.g. a real file on disk)
@@ -62,7 +62,13 @@ class CheckCommand extends Command
         $failed = false;
         $probed = 0;
 
-        foreach ((array) config('snare.decoys', []) as $name => $decoy) {
+        // robots.txt is not a decoy, but it must reach Laravel just the same.
+        $entries = (array) config('snare.decoys', []) + ['robots' => [
+            'enabled' => (bool) config('snare.robots.enabled'),
+            'path' => DecoyRoutes::ROBOTS_PATH,
+        ]];
+
+        foreach ($entries as $name => $decoy) {
             $configured = '/'.ltrim((string) ($decoy['path'] ?? ''), '/');
 
             if (! config('snare.enabled') || ! ($decoy['enabled'] ?? false)) {
@@ -80,7 +86,7 @@ class CheckCommand extends Command
                 continue;
             }
 
-            [$result, $detail] = $this->probe($http, $base.$routed[$name], $name);
+            [$result, $detail] = $this->probe($http, $base.$routed[$name], $name, $routed);
             $failed = $failed || $result !== 'served';
             $rows[] = [$name, $routed[$name], $result, $detail];
             $probed++;
@@ -97,7 +103,7 @@ class CheckCommand extends Command
         $this->line("Base URL: {$base}. These {$probed} requests are logged in snare_events with user agent ".self::USER_AGENT.'.');
 
         if ($failed) {
-            $this->components->error('Some decoys are not reachable as intended. For "blocked", add the nginx snippet from `php artisan snare:install`.');
+            $this->components->error('Some decoys are not reachable as intended. For "blocked", and for a "wrong" robots.txt, add the nginx snippet from `php artisan snare:install`.');
 
             return self::FAILURE;
         }
@@ -122,14 +128,19 @@ class CheckCommand extends Command
 
             if (str_starts_with($routeName, 'snare.decoy.') && in_array('GET', $route->methods(), true)) {
                 $routed[substr($routeName, strlen('snare.decoy.'))] = '/'.ltrim($route->uri(), '/');
+            } elseif ($routeName === 'snare.robots') {
+                $routed['robots'] = '/'.ltrim($route->uri(), '/');
             }
         }
 
         return $routed;
     }
 
-    /** @return array{0: string, 1: string} result and detail */
-    private function probe(Http $http, string $url, string $name): array
+    /**
+     * @param  array<string, string>  $routed  name => path of everything routed
+     * @return array{0: string, 1: string} result and detail
+     */
+    private function probe(Http $http, string $url, string $name, array $routed): array
     {
         try {
             $response = $http->withUserAgent(self::USER_AGENT)
@@ -148,6 +159,12 @@ class CheckCommand extends Command
 
         if ($status !== 200) {
             return ['error', "HTTP {$status}"];
+        }
+
+        if ($name === 'robots') {
+            return $this->looksLikeOurRobots($response->body(), $routed)
+                ? ['served', 'HTTP 200, lists the decoys and a canary path']
+                : ['wrong', 'HTTP 200, but not ours (public/robots.txt served by the web server?)'];
         }
 
         return $this->looksRight($name, $response->body())
@@ -174,6 +191,33 @@ class CheckCommand extends Command
         // The login page carries a fresh CSRF token on every request, so it
         // can only be recognised, not compared.
         return str_contains($body, 'name="password"') && str_contains($body, 'name="_token"');
+    }
+
+    /**
+     * Our robots.txt depends on the session (canary) and on the app's extra
+     * lines, so it is recognised, not compared: a Disallow line for every
+     * routed decoy and a canary path whose canary is valid for this install.
+     *
+     * @param  array<string, string>  $routed
+     */
+    private function looksLikeOurRobots(string $body, array $routed): bool
+    {
+        $lines = array_map('rtrim', preg_split('/\R/', $body));
+
+        foreach ($routed as $name => $path) {
+            if ($name !== 'robots' && ! in_array("Disallow: {$path}", $lines, true)) {
+                return false;
+            }
+        }
+
+        $canary = $this->laravel->make(Canary::class);
+        foreach ($lines as $line) {
+            if (preg_match('#^Disallow: /staging-([a-z2-7]{'.Canary::LENGTH.'})/$#', $line, $m) && $canary->isValid($m[1])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -36,8 +36,8 @@ class CheckCommandTest extends TestCase
             ->run();
 
         // Every enabled decoy was requested once, at APP_URL, identifiable by its user agent.
-        Http::assertSentCount(4);
-        foreach (['/.env', '/backup.sql', '/config.php.bak', '/admin/login'] as $path) {
+        Http::assertSentCount(5);
+        foreach (['/.env', '/backup.sql', '/config.php.bak', '/admin/login', '/robots.txt'] as $path) {
             Http::assertSent(fn (ClientRequest $r) => $r->url() === "https://shop.test{$path}"
                 && $r->method() === 'GET'
                 && $r->hasHeader('User-Agent', CheckCommand::USER_AGENT));
@@ -55,6 +55,7 @@ class CheckCommandTest extends TestCase
                 ['sql_dump', '/backup.sql', 'served', 'HTTP 200, content matches'],
                 ['config_backup', '/config.php.bak', 'served', 'HTTP 200, content matches'],
                 ['admin_login', '/admin/login', 'served', 'HTTP 200, content matches'],
+                ['robots', '/robots.txt', 'served', 'HTTP 200, lists the decoys and a canary path'],
             ])
             ->expectsOutputToContain('nginx snippet')
             ->assertFailed()
@@ -112,6 +113,85 @@ class CheckCommandTest extends TestCase
             ->run();
     }
 
+    // --- robots.txt ---------------------------------------------------------
+
+    /** Our robots.txt as served to the test client, changed by $edit. */
+    private function robotsWith(callable $edit): void
+    {
+        $this->fakeWebServer(['/robots.txt' => Http::response($edit($this->get('/robots.txt')->getContent()), 200)]);
+    }
+
+    public function test_static_robots_file_is_reported_as_wrong(): void
+    {
+        // nginx found public/robots.txt (Laravel's skeleton file) and never asked Laravel.
+        $this->fakeWebServer(['/robots.txt' => Http::response("User-agent: *\nDisallow:\n", 200)]);
+
+        $this->artisan('snare:check')
+            ->expectsTable(['Decoy', 'Path', 'Result', 'Detail'], [
+                ['env_file', '/.env', 'served', 'HTTP 200, content matches'],
+                ['sql_dump', '/backup.sql', 'served', 'HTTP 200, content matches'],
+                ['config_backup', '/config.php.bak', 'served', 'HTTP 200, content matches'],
+                ['admin_login', '/admin/login', 'served', 'HTTP 200, content matches'],
+                ['robots', '/robots.txt', 'wrong', 'HTTP 200, but not ours (public/robots.txt served by the web server?)'],
+            ])
+            ->expectsOutputToContain('"wrong" robots.txt, add the nginx snippet')
+            ->assertFailed()
+            ->run();
+    }
+
+    public function test_robots_without_a_decoy_line_is_wrong(): void
+    {
+        $this->robotsWith(fn (string $body) => str_replace("Disallow: /.env\n", '', $body));
+
+        $this->artisan('snare:check')->expectsOutputToContain('not ours')->assertFailed()->run();
+    }
+
+    public function test_robots_with_a_word_instead_of_a_canary_is_wrong(): void
+    {
+        $this->robotsWith(fn (string $body) => preg_replace('#/staging-[a-z2-7]{12}/#', '/staging-housekeeping/', $body));
+
+        $this->artisan('snare:check')->expectsOutputToContain('not ours')->assertFailed()->run();
+    }
+
+    public function test_robots_with_another_sessions_canary_and_extra_lines_is_served(): void
+    {
+        $this->robotsWith(fn (string $body) => preg_replace('#/staging-[a-z2-7]{12}/#', '/staging-c4mhxtjksyli/', $body)
+            ."\nUser-agent: *\nDisallow: /private/\n");
+
+        $this->artisan('snare:check')->expectsOutputToContain('All enabled decoys are served')->assertSuccessful()->run();
+    }
+
+    protected function robotsOff($app): void
+    {
+        $app['config']->set('snare.robots.enabled', false);
+    }
+
+    #[DefineEnvironment('robotsOff')]
+    public function test_disabled_robots_is_off_and_not_requested(): void
+    {
+        $this->fakeWebServer();
+
+        $this->artisan('snare:check')->expectsOutputToContain('disabled in config')->assertSuccessful()->run();
+
+        Http::assertSentCount(4);
+        Http::assertNotSent(fn (ClientRequest $r) => str_ends_with($r->url(), '/robots.txt'));
+    }
+
+    protected function appOwnsRobots($app): void
+    {
+        $app['router']->get('/robots.txt', fn () => 'the real robots');
+    }
+
+    #[DefineEnvironment('appOwnsRobots')]
+    public function test_apps_own_robots_route_is_skipped_and_not_requested(): void
+    {
+        $this->fakeWebServer();
+
+        $this->artisan('snare:check')->expectsOutputToContain('already has a route')->assertSuccessful()->run();
+
+        Http::assertNotSent(fn (ClientRequest $r) => str_ends_with($r->url(), '/robots.txt'));
+    }
+
     public function test_server_error_is_reported(): void
     {
         $this->fakeWebServer(['/config.php.bak' => Http::response('oops', 502)]);
@@ -134,6 +214,7 @@ class CheckCommandTest extends TestCase
                 ['sql_dump', '/backup.sql', 'unreachable', 'Connection refused'],
                 ['config_backup', '/config.php.bak', 'unreachable', 'Connection refused'],
                 ['admin_login', '/admin/login', 'unreachable', 'Connection refused'],
+                ['robots', '/robots.txt', 'unreachable', 'Connection refused'],
             ])
             ->assertFailed()
             ->run();
@@ -166,6 +247,7 @@ class CheckCommandTest extends TestCase
                 ['sql_dump', '/backup.sql', 'skipped', 'the app already has a route for this path (GET|HEAD /backup.sql)'],
                 ['config_backup', '/config.php.bak', 'served', 'HTTP 200, content matches'],
                 ['admin_login', '/admin/login', 'served', 'HTTP 200, content matches'],
+                ['robots', '/robots.txt', 'served', 'HTTP 200, lists the decoys and a canary path'],
             ])
             ->assertSuccessful()
             ->run();
@@ -188,7 +270,7 @@ class CheckCommandTest extends TestCase
             ->assertSuccessful()
             ->run();
 
-        Http::assertSentCount(3);
+        Http::assertSentCount(4);
     }
 
     protected function snareOff($app): void
