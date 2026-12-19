@@ -8,6 +8,7 @@ use AgentSnare\LaravelSnare\Decoys\SqlDump;
 use AgentSnare\LaravelSnare\Http\DecoyController;
 use AgentSnare\LaravelSnare\Http\FakeAdminController;
 use AgentSnare\LaravelSnare\Http\Middleware\RecordSnareHit;
+use AgentSnare\LaravelSnare\Http\RobotsController;
 use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Router;
@@ -26,6 +27,8 @@ final class DecoyRoutes
         'sql_dump' => SqlDump::class,
         'config_backup' => ConfigBackup::class,
     ];
+
+    public const ROBOTS_PATH = '/robots.txt';
 
     /** @var array<string, string> name => path */
     private array $registered = [];
@@ -72,6 +75,38 @@ final class DecoyRoutes
 
             $this->registered['admin_login'] = $path;
         }
+
+        // Last, so it can list every decoy registered above.
+        $this->registerRobots();
+    }
+
+    /**
+     * robots.txt has its own config key (snare.robots) and route name, because
+     * it is not bait: it only tells well-behaved crawlers where not to go.
+     * Not in registered(), which lists decoys only.
+     */
+    private function registerRobots(): void
+    {
+        if (! $this->config->get('snare.robots.enabled')) {
+            return;
+        }
+
+        if (blank($this->config->get('snare.secret'))) {
+            $this->skipped['robots'] = 'SNARE_SECRET is not set';
+
+            return;
+        }
+
+        if ($owner = $this->appRouteFor(self::ROBOTS_PATH)) {
+            $this->skipped['robots'] = "the app already has a route for this path ($owner)";
+
+            return;
+        }
+
+        // Like the file decoys: no middleware group, so no cookies.
+        $this->router->get(self::ROBOTS_PATH, RobotsController::class)
+            ->middleware(RecordSnareHit::class.':robots')
+            ->name('snare.robots');
     }
 
     /**

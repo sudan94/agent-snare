@@ -27,6 +27,9 @@ class SnareEvent extends Model
 
     public const TYPE_LOGIN_ATTEMPT = 'login_attempt';
 
+    /** robots.txt was fetched. Not bait by itself: every crawler does it. */
+    public const TYPE_ROBOTS_FETCH = 'robots_fetch';
+
     protected $table = 'snare_events';
 
     protected $guarded = ['id'];

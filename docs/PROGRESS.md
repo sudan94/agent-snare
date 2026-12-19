@@ -408,3 +408,28 @@
   - 158 tests pass on Laravel 13 and 12.
   - Mutation check: storing without the body check → 1 failure.
 - Step 5 (a–d) complete.
+
+## 2026-12-19 · v0.3 · Step 6a: robots.txt route
+
+- Step 6 split into 6a (route and content) and 6b (install snippet and check).
+- Decisions (2026-12-19):
+  - robots.txt fetches are logged as type `robots_fetch` (decoy `robots`, with the canary). It's not `decoy_hit`, so Step 8 doesn't count it as bait.
+  - The app's own rules come only from config lines (`snare.robots.extra`); the route never reads `public/robots.txt`.
+- `config/snare.php`: new top-level `robots` => `enabled`, `extra` (outside `decoys`).
+  - That keeps `snare:check` unchanged until 6b.
+  - `mergeConfigFrom` fills in missing top-level keys, so apps that published their config in v0.2 get robots switched on too.
+- New `src/Http/RobotsController.php`:
+  - Content: `User-agent: *`, then `Disallow:` for each decoy route, then `Disallow: /staging-<canary>/` (location `robots`), then a blank line and the `extra` lines.
+  - Served as text/plain, with no cookies.
+  - Decoy paths are read from the router by route name `snare.decoy.*` (GET), not from `DecoyRoutes::registered()`: with `route:cache` that list is empty.
+- `DecoyRoutes::registerRobots()`: route `GET /robots.txt` named `snare.robots`, with `RecordSnareHit:robots`. It is registered last.
+  - Skipped (with a reason in `skipped()`) when there's no secret or when the app has its own /robots.txt route. Not in `registered()`.
+- `RecordSnareHit`: decoy `robots` → type `robots_fetch`. `SnareEvent::TYPE_ROBOTS_FETCH` added.
+- New `tests/RobotsTest.php`: 9 tests.
+  - Exact content for the lab session (canary vector `c4mhxtjksyli`); the event (type, decoy, canary, session key).
+  - Only one query (the insert); config changes and extra lines; the app's route wins; disabled; no secret.
+  - Not listed as a decoy; works with "cached" routes (a fresh DecoyRoutes instance).
+- Checks:
+  - 167 tests pass on Laravel 13 and 12.
+  - Mutation check: using `registered()` instead of the router → 1 failure.
+- Note: nginx `try_files` serves `public/robots.txt` before Laravel, so the route only gets traffic once 6b's snippet is in place. `php artisan serve` also serves the static file first.

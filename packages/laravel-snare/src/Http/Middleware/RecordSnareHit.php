@@ -48,7 +48,7 @@ final class RecordSnareHit
         $sessionKey = $this->sessionKey->compute($ip, $userAgent);
 
         $attributes = [
-            'type' => SnareEvent::TYPE_DECOY_HIT,
+            'type' => $decoy === 'robots' ? SnareEvent::TYPE_ROBOTS_FETCH : SnareEvent::TYPE_DECOY_HIT,
             'decoy' => $decoy,
             'method' => $request->getMethod(),
             'path' => mb_substr($request->getPathInfo(), 0, 2048),

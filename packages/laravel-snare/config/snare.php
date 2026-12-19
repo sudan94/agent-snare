@@ -40,6 +40,27 @@ return [
     ],
 
     /*
+    | robots.txt, served by Laravel. It lists every decoy path under Disallow
+    | (so well-behaved crawlers never touch them) plus one path containing the
+    | visitor's canary. Fetches are logged as robots_fetch.
+    |
+    | Your web server must pass /robots.txt to Laravel instead of serving
+    | public/robots.txt (see `php artisan snare:install`). Put the rules from
+    | that file into 'extra': they are added below ours, line by line. A group
+    | for one crawler (User-agent: Googlebot) replaces the '*' group for that
+    | crawler, so repeat our Disallow lines there if you add one.
+    |
+    | Skipped automatically if the app has its own /robots.txt route.
+    */
+    'robots' => [
+        'enabled' => true,
+        'extra' => [
+            // 'User-agent: *',
+            // 'Disallow: /private/',
+        ],
+    ],
+
+    /*
     | The decoys. Each one can be switched off or moved to another path.
     | A decoy is skipped automatically if the app already has a real route
     | on the same path; `php artisan snare:check` reports such skips.
