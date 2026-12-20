@@ -12,6 +12,7 @@ from app.main import create_app
 from app.settings import Settings
 from app.signing import expected_signature
 from app.store import MemoryEventStore
+from tests.fakes import FakeSessions
 
 SECRET = "intake-test-secret-0123456789"
 NOW = 1797752212
@@ -31,8 +32,13 @@ def store():
 
 
 @pytest.fixture
-def client(store):
-    return TestClient(create_app(Settings(secret=SECRET), store=store, clock=lambda: NOW))
+def sessions():
+    return FakeSessions()
+
+
+@pytest.fixture
+def client(store, sessions):
+    return TestClient(create_app(Settings(secret=SECRET), store=store, sessions=sessions, clock=lambda: NOW))
 
 
 def encode(event: dict) -> bytes:
@@ -148,3 +154,39 @@ def test_both_spec_vector_shapes_are_valid_events(client, store):
 
     assert post(client, encode(b)).status_code == 202
     assert store.events[UUID(b["event_id"])].user_agent == 'Agent/1.0 "quoted" \u00fc'
+
+
+def test_a_new_event_updates_its_session_once(client, sessions):
+    post(client, encode(EVENT))
+    post(client, encode(EVENT), ts=NOW + 5)   # Laravel's retry: duplicate
+
+    assert [str(e.event_id) for e in sessions.recorded] == [EVENT["event_id"]]
+
+
+def test_rejected_requests_never_touch_the_session(client, sessions):
+    post(client, encode(EVENT), secret="another-install-secret-000")    # 401
+    post(client, encode(EVENT | {"status": "200"}))                     # 422
+    post(client, encode(EVENT | {"detail": "x" * 20_000}))              # 413
+
+    assert sessions.recorded == []
+
+
+def test_redis_down_after_storing_still_answers_202(store, caplog):
+    client = TestClient(create_app(Settings(secret=SECRET), store=store, sessions=FakeSessions(fail=True),
+                                   clock=lambda: NOW))
+
+    with caplog.at_level("ERROR", logger="snare.collector"):
+        response = post(client, encode(EVENT))
+
+    assert response.status_code == 202          # no retry from Laravel
+    assert UUID(EVENT["event_id"]) in store.events   # the event itself is safe
+    assert EVENT["event_id"] in caplog.text and "session update failed" in caplog.text
+    assert EVENT["ip"] not in caplog.text and EVENT["user_agent"] not in caplog.text
+
+
+def test_other_errors_are_not_swallowed(store):
+    # Only Redis errors are tolerated; a bug must still surface as a 500.
+    client = TestClient(create_app(Settings(secret=SECRET), store=store, sessions=FakeSessions(fail=RuntimeError),
+                                   clock=lambda: NOW), raise_server_exceptions=False)
+
+    assert post(client, encode(EVENT)).status_code == 500

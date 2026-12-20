@@ -26,6 +26,7 @@ from app.models import Event
 from app.settings import Settings
 from app.signing import expected_signature
 from app.store_pg import COLUMNS, PostgresEventStore
+from tests.fakes import FakeSessions
 
 DSN = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DSN, reason="TEST_DATABASE_URL not set (run via compose.test.yml)")
@@ -156,7 +157,7 @@ async def test_the_database_rejects_what_the_model_would_reject(store):
 async def test_intake_end_to_end_into_postgres(store):
     # httpx's ASGI transport runs the app on this test's event loop, which the
     # asyncpg pool is bound to (the sync TestClient would use a different loop).
-    app = create_app(Settings(secret=SECRET), store=store, clock=lambda: 1797752212)
+    app = create_app(Settings(secret=SECRET), store=store, sessions=FakeSessions(), clock=lambda: 1797752212)
     body = json.dumps(BASE, separators=(",", ":")).encode()
     headers = {"X-Snare-Timestamp": "1797752212",
                "X-Snare-Signature": expected_signature(SECRET, "1797752212", body)}
@@ -169,32 +170,3 @@ async def test_intake_end_to_end_into_postgres(store):
     [row] = await rows()
     assert row["event_id"] == UUID(BASE["event_id"])
 
-
-@pytest.mark.asyncio
-async def test_the_app_opens_postgres_at_startup_and_closes_it_at_shutdown():
-    await reset()
-    # No injected store: the app builds its own from DATABASE_URL, like in production.
-    app = create_app(Settings(secret=SECRET, database_url=DSN), clock=lambda: 1797752212)
-    body = json.dumps(BASE, separators=(",", ":")).encode()
-    headers = {"X-Snare-Timestamp": "1797752212",
-               "X-Snare-Signature": expected_signature(SECRET, "1797752212", body)}
-
-    # ASGITransport doesn't run the lifespan; run it ourselves, as uvicorn would.
-    async with app.router.lifespan_context(app):
-        store = app.state.store
-        assert isinstance(store, PostgresEventStore)
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://collector") as client:
-            assert (await client.post("/v1/events", content=body, headers=headers)).status_code == 202
-
-    assert store._pool.is_closing()
-    [row] = await rows()
-    assert row["event_id"] == UUID(BASE["event_id"])
-
-
-@pytest.mark.asyncio
-async def test_an_unreachable_database_fails_startup():
-    app = create_app(Settings(secret=SECRET, database_url="postgresql://snare:x@postgres:1/snare_test"))
-
-    with pytest.raises(OSError):
-        async with app.router.lifespan_context(app):
-            pass

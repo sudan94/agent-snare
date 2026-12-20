@@ -6,9 +6,12 @@ forged request is rejected before its body is parsed at all.
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from redis.exceptions import RedisError
 
 from app.models import Event
 from app.signing import verify
@@ -17,6 +20,7 @@ from app.signing import verify
 MAX_BODY_BYTES = 16 * 1024
 
 router = APIRouter()
+log = logging.getLogger("snare.collector")
 
 
 @router.post("/v1/events")
@@ -48,6 +52,15 @@ async def receive_event(request: Request) -> JSONResponse:
         fields = sorted({".".join(str(p) for p in e["loc"]) or "body" for e in error.errors()})
         return JSONResponse({"error": "invalid event", "fields": fields}, status_code=422)
 
-    if await state.store.add(event):
-        return JSONResponse({"status": "stored"}, status_code=202)
-    return JSONResponse({"status": "duplicate"}, status_code=200)
+    if not await state.store.add(event):
+        # Already stored and already counted: a retry must not count twice.
+        return JSONResponse({"status": "duplicate"}, status_code=200)
+
+    try:
+        await state.sessions.record(event)
+    except RedisError:
+        # The event is safe in Postgres. Answering with an error would make Laravel
+        # retry, the retry would be a duplicate, and the session would never be
+        # counted anyway. So: log it (no personal data, just the id) and accept.
+        log.exception("session update failed for event %s", event.event_id)
+    return JSONResponse({"status": "stored"}, status_code=202)

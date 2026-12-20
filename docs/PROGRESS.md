@@ -808,3 +808,52 @@
     The first version of the IP mutation crashed the script (a missing argument) instead of storing the IP, so it was redone properly.
   - Credential-format scan clean.
 - Not yet: the intake doesn't call the tracker, and the app has no `REDIS_URL`. Proposed as Step 5b. The plan's test "duplicates not counted twice" belongs there, because the intake is what decides new vs duplicate.
+
+## 2026-12-20 · v0.4 · Step 5b: sessions wired into the app (added to the plan with the user's "go")
+
+- `docs/plans/v0.4.md`: new row 5b.
+- `app/settings.py`:
+  - New `REDIS_URL` (redis:// or rediss://, host required, port checked); `repr()` masks the password.
+  - New `SESSION_TTL_SECONDS` (60 s to 30 days, default 86400).
+  - URL checks and masking moved into shared helpers.
+- `app/main.py`:
+  - `create_app(..., sessions=None)` refuses to start without `REDIS_URL` unless a tracker is injected.
+  - The lifespan uses an `AsyncExitStack`: it opens Postgres, then Redis (`ping()` at startup, because `from_url` doesn't connect).
+  - If Redis fails, the Postgres pool is closed again.
+  - Redis socket and connect timeouts are 1 s, so a hung Redis can't hang the intake.
+- `app/api.py`: `sessions.record()` is called only when `store.add()` says the event is new.
+  - A `RedisError` there is logged (event id only) and still answered 202: the event is already in Postgres, and an error answer would make Laravel retry a duplicate that is never counted anyway.
+  - Any other error still gives a 500.
+- `app/sessions.py`: `SessionRecorder` protocol.
+- Tests:
+  - New `tests/fakes.py` (`FakeSessions`).
+  - New `tests/test_app_e2e.py` (3):
+    - real lifespan with Postgres plus Redis, where a retry is not counted, the timeouts are set and shutdown closes everything;
+    - unreachable Postgres fails startup;
+    - unreachable Redis fails startup without leaking the Postgres pool.
+  - `test_intake.py` +4:
+    - a session is recorded once per new event;
+    - 401/422/413 never touch it;
+    - Redis down → 202, event kept, log without IP/UA;
+    - other errors → 500.
+  - `test_health.py`: REDIS_URL/TTL from env, missing or invalid URL refuses, bad TTL refuses, Redis password masked.
+  - `test_store_pg.py`: the lifespan tests moved to the e2e file.
+- Checks:
+  - 98 pass with Postgres and Redis; 77 pass + 21 skipped without them.
+  - Mutation checks:
+
+    | Mutation | Failures |
+    |---|---|
+    | duplicates counted | 3 |
+    | Redis error → 500 | 1 |
+    | swallow every error | 1 |
+    | no REDIS_URL check | 1 |
+    | no ping at startup | 1 |
+    | pg not closed on failure | 2 |
+    | no Redis timeouts | 1 |
+    | Redis password in repr | 1 |
+
+  - Real uvicorn: a signed event → 202 in 45 ms, and the Redis hash shows `events 1`.
+  - With Redis stopped: 202 in 1029 ms; the row is in Postgres (2 rows) and "session update failed for event …" is logged.
+  - Credential-format scan clean.
+- Open question for Step 7: with Redis down an intake takes about 1 s (the Redis timeout). Laravel's `snare.collector.timeout` must be clearly longer (proposal: 3 s), or it would give up and retry events that were in fact stored.

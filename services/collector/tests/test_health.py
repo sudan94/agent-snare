@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from app.settings import ConfigError, Settings
 from app.store import MemoryEventStore
+from tests.fakes import FakeSessions
 
 SECRET = "test-secret-0123456789"
 DB_PASSWORD = "db-pass-9f3k2"
@@ -15,7 +16,7 @@ DB_URL = f"postgresql://snare:{DB_PASSWORD}@postgres:5432/snare"
 
 
 def client() -> TestClient:
-    return TestClient(create_app(Settings(secret=SECRET), store=MemoryEventStore()))
+    return TestClient(create_app(Settings(secret=SECRET), store=MemoryEventStore(), sessions=FakeSessions()))
 
 
 def test_health_answers_ok():
@@ -39,6 +40,9 @@ def test_settings_come_from_the_environment():
     assert Settings.from_env({"SNARE_SECRET": SECRET}).max_skew_seconds == 300
     assert Settings.from_env({"SNARE_SECRET": SECRET, "DATABASE_URL": DB_URL}).database_url == DB_URL
     assert Settings.from_env({"SNARE_SECRET": SECRET, "DATABASE_URL": ""}).database_url is None
+    full = Settings.from_env({"SNARE_SECRET": SECRET, "REDIS_URL": "redis://redis:6379/0", "SESSION_TTL_SECONDS": "600"})
+    assert (full.redis_url, full.session_ttl_seconds) == ("redis://redis:6379/0", 600)
+    assert settings.session_ttl_seconds == 86400
 
 
 @pytest.mark.parametrize("secret", ["", "   ", "short-secret"])
@@ -63,13 +67,39 @@ def test_the_secret_never_shows_up_in_reprs_or_errors():
 def test_without_a_database_url_the_app_refuses_to_start():
     # No silent fallback to an in-memory store.
     with pytest.raises(ConfigError, match="DATABASE_URL"):
-        create_app(Settings.from_env({"SNARE_SECRET": SECRET}))
+        create_app(Settings.from_env({"SNARE_SECRET": SECRET, "REDIS_URL": "redis://redis"}))
+
+
+def test_without_a_redis_url_the_app_refuses_to_start():
+    with pytest.raises(ConfigError, match="REDIS_URL"):
+        create_app(Settings.from_env({"SNARE_SECRET": SECRET, "DATABASE_URL": DB_URL}))
 
 
 def test_creating_the_app_does_not_connect_yet():
-    # The pool opens in the lifespan (when the server starts), not at import or factory time.
-    app = create_app(Settings(secret=SECRET, database_url="postgresql://snare:x@unreachable.invalid/snare"))
+    # Postgres and Redis open in the lifespan (when the server starts), not at import or factory time.
+    app = create_app(Settings(secret=SECRET, database_url="postgresql://snare:x@unreachable.invalid/snare",
+                              redis_url="redis://unreachable.invalid:6379/0"))
     assert not hasattr(app.state, "store")
+    assert not hasattr(app.state, "sessions")
+
+
+@pytest.mark.parametrize("url", ["http://redis:6379", "redis://", "redis://redis:port/0", "redis-host:6379"])
+def test_an_invalid_redis_url_refuses_to_start(url):
+    with pytest.raises(ConfigError, match="REDIS_URL"):
+        Settings(secret=SECRET, redis_url=url)
+
+
+@pytest.mark.parametrize("ttl", ["0", "59", "2592001", "a day"])
+def test_bad_session_ttl_refuses_to_start(ttl):
+    with pytest.raises(ConfigError, match="SESSION_TTL_SECONDS"):
+        Settings.from_env({"SNARE_SECRET": SECRET, "SESSION_TTL_SECONDS": ttl})
+
+
+def test_the_redis_password_never_shows_up_in_reprs():
+    settings = Settings(secret=SECRET, redis_url="redis://:r3dis-pw@redis:6379/0")
+
+    assert "r3dis-pw" not in repr(settings)
+    assert settings.safe_redis_url == "redis://:***@redis:6379/0"
 
 
 @pytest.mark.parametrize("url", [

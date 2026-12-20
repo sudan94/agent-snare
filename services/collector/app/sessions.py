@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Protocol
 
 from redis.asyncio import Redis
 
@@ -43,6 +44,12 @@ if last == nil or at > last then redis.call('HSET', key, 'last_seen', ARGV[1]) e
 redis.call('EXPIRE', key, ARGV[3])
 return 1
 """
+
+
+class SessionRecorder(Protocol):
+    """What the intake needs; tests inject a fake."""
+
+    async def record(self, event: Event) -> None: ...
 
 
 @dataclass(frozen=True)

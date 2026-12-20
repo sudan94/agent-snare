@@ -25,51 +25,78 @@ class Settings:
     secret: str
     # Allowed clock difference for X-Snare-Timestamp, in seconds (replay protection).
     max_skew_seconds: int = 300
-    # postgresql://user:password@host:5432/db. Optional here so tests can inject a store;
-    # create_app() refuses to start without it when no store is injected.
+    # postgresql://user:password@host:5432/db and redis://[:password@]host:6379/0.
+    # Optional here so tests can inject their own store/tracker; create_app()
+    # refuses to start without them when nothing is injected.
     database_url: str | None = None
+    redis_url: str | None = None
+    # How long a quiet session stays in Redis (renewed by every event).
+    session_ttl_seconds: int = 24 * 3600
 
     def __post_init__(self) -> None:
         if len(self.secret.strip()) < MIN_SECRET_LENGTH:
             raise ConfigError(f"SNARE_SECRET must be set and at least {MIN_SECRET_LENGTH} characters long.")
         if not 1 <= self.max_skew_seconds <= 3600:
             raise ConfigError("COLLECTOR_MAX_SKEW_SECONDS must be between 1 and 3600.")
-        if self.database_url is not None:
-            try:
-                parts = urlsplit(self.database_url)
-                parts.port  # urlsplit checks the port only when it is read
-                valid = parts.scheme in ("postgresql", "postgres") and bool(parts.hostname)
-            except ValueError:  # e.g. "postgres:notaport"
-                valid = False
-            if not valid:
-                # The URL itself is not echoed: it usually contains the password.
-                raise ConfigError("DATABASE_URL must look like postgresql://user:password@host:5432/dbname.")
+        if not 60 <= self.session_ttl_seconds <= 30 * 24 * 3600:
+            raise ConfigError("SESSION_TTL_SECONDS must be between 60 and 2592000 (30 days).")
+        _check_url(self.database_url, ("postgresql", "postgres"),
+                   "DATABASE_URL must look like postgresql://user:password@host:5432/dbname.")
+        _check_url(self.redis_url, ("redis", "rediss"),
+                   "REDIS_URL must look like redis://host:6379/0 (or rediss:// for TLS).")
 
-    def __repr__(self) -> str:  # never print the secret or the DB password, e.g. in tracebacks or logs
+    def __repr__(self) -> str:  # never print the secret or a password, e.g. in tracebacks or logs
         return (f"Settings(secret=<hidden>, max_skew_seconds={self.max_skew_seconds}, "
-                f"database_url={self.safe_database_url})")
+                f"database_url={self.safe_database_url}, redis_url={self.safe_redis_url}, "
+                f"session_ttl_seconds={self.session_ttl_seconds})")
 
     @property
     def safe_database_url(self) -> str | None:
         """The URL with the password replaced, for logs."""
-        if self.database_url is None:
-            return None
-        parts = urlsplit(self.database_url)
-        if parts.password is None:
-            return self.database_url
-        netloc = parts.netloc.rsplit("@", 1)[1]
-        return parts._replace(netloc=f"{parts.username}:***@{netloc}").geturl()
+        return _mask(self.database_url)
+
+    @property
+    def safe_redis_url(self) -> str | None:
+        return _mask(self.redis_url)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
         env = os.environ if environ is None else environ
-        skew = env.get("COLLECTOR_MAX_SKEW_SECONDS", "300")
-        try:
-            skew_seconds = int(skew)
-        except ValueError:
-            raise ConfigError("COLLECTOR_MAX_SKEW_SECONDS must be a whole number.") from None
         return cls(
             secret=env.get("SNARE_SECRET", ""),
-            max_skew_seconds=skew_seconds,
+            max_skew_seconds=_int(env, "COLLECTOR_MAX_SKEW_SECONDS", 300),
             database_url=env.get("DATABASE_URL") or None,
+            redis_url=env.get("REDIS_URL") or None,
+            session_ttl_seconds=_int(env, "SESSION_TTL_SECONDS", 24 * 3600),
         )
+
+
+def _int(env: Mapping[str, str], name: str, default: int) -> int:
+    try:
+        return int(env.get(name, str(default)))
+    except ValueError:
+        raise ConfigError(f"{name} must be a whole number.") from None
+
+
+def _check_url(url: str | None, schemes: tuple[str, ...], message: str) -> None:
+    if url is None:
+        return
+    try:
+        parts = urlsplit(url)
+        parts.port  # urlsplit checks the port only when it is read
+        valid = parts.scheme in schemes and bool(parts.hostname)
+    except ValueError:  # e.g. "postgres:notaport"
+        valid = False
+    if not valid:
+        # The URL itself is not echoed: it usually contains a password.
+        raise ConfigError(message)
+
+
+def _mask(url: str | None) -> str | None:
+    if url is None:
+        return None
+    parts = urlsplit(url)
+    if parts.password is None:
+        return url
+    host = parts.netloc.rsplit("@", 1)[1]
+    return parts._replace(netloc=f"{parts.username or ''}:***@{host}").geturl()
