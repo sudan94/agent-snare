@@ -1,0 +1,25 @@
+# Provisioned at Grafana startup (v0.6). Read-only login: snare_reader may SELECT
+# from the dash_* views and nothing else (services/collector/app/store_pg.py).
+apiVersion: 1
+
+datasources:
+  - name: snare
+    uid: snare-pg
+    type: grafana-postgresql-datasource
+    url: postgres:5432
+    user: snare_reader
+    isDefault: true
+    # Changes go through this file, not the UI.
+    editable: false
+    jsonData:
+      database: snare
+      # Lab: an internal Docker network only. A real deployment should use TLS.
+      sslmode: disable
+      postgresVersion: 1500
+      timescaledb: false
+      # Below the role's connection limit (5).
+      maxOpenConns: 4
+      maxIdleConns: 2
+    secureJsonData:
+      # Expanded by Grafana from its environment (docker-compose.yml); never written here.
+      password: $SNARE_DB_READER_PASSWORD

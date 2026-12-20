@@ -1353,3 +1353,20 @@
 - `app/settings.py`: `SNARE_DB_READER_PASSWORD` (optional, min 16 chars, hidden in repr). `app/main.py` passes it on.
 - Tests: added `tests/test_reader_role.py` (16 tests: views readable, no personal data, base tables refused, writes and CREATE refused, password rotation, unset password leaves the role alone, a password with quotes, app wiring). Test resets now `DROP ... CASCADE` (views depend on tables); the e2e connect spy accepts kwargs. Collector suite: 414 passed. Mutation checks 8/8 caught.
 - Lab: collector rebuilt; views created on the existing database (dash_visits: 8 rows). No reader role yet (password comes with the Grafana step).
+
+## 2026-12-20 · v0.6 · Step 6: Grafana in the lab
+
+- Image: `grafana/grafana-oss` stopped at 13.0.2 (June 2026); current OSS releases are `grafana/grafana`. Asked; you chose `grafana/grafana:13.4.0` (plan addendum 8).
+- `lab/docker-compose.yml`: `grafana` service on `127.0.0.1:3000`, admin password from `GRAFANA_ADMIN_PASSWORD` (required), no anonymous access, no sign-up, no update checks/analytics/plugin preinstall, provisioning mounted read-only, no data volume. Networks: `dashboard` (internal, Grafana + Postgres) and `dashboard-ui` (normal bridge, Grafana only; ports can't be published from an internal network). Postgres joins `dashboard`. Collector gets `SNARE_DB_READER_PASSWORD` (required).
+- Added `lab/grafana/provisioning/datasources/snare.yml` (uid `snare-pg`, user snare_reader, password from env, maxOpenConns 4 < role limit 5, not editable). `lab/.env.example`: both new values plus a PowerShell generator line.
+- Checked with temporary random passwords set in my shell (your lab/.env untouched): anonymous `/api/search` → 401; datasource health "Database Connection OK"; `dash_visits` via Grafana → 8 rows, max score 100; `snare_events` via Grafana → "permission denied"; port bound to 127.0.0.1 only; Grafana can't resolve redis/collector/nginx; the attacker network can't resolve grafana. Grafana "resolves" `app` only through public DNS (`.app` TLD, 98.67.183.227), not the lab container; request timed out.
+- Note: Grafana has internet egress through `dashboard-ui` (same as nginx via `frontend`); outbound features are switched off.
+- Used a throwaway `alpine:3` container once for the attacker-network DNS check.
+- Open: you add GRAFANA_ADMIN_PASSWORD and SNARE_DB_READER_PASSWORD to lab/.env; until then every `docker compose` command in lab/ stops with "required variable ... is missing".
+
+## 2026-12-20 · v0.6 · Step 7: dashboard
+
+- Added `lab/grafana/dashboards/snare.json` (uid `snare-visits`, folder agent-snare, not editable, refresh 30 s, default range 7 days) and `lab/grafana/provisioning/dashboards/snare.yml` (file provider, no UI saves, no deletion). `lab/docker-compose.yml` mounts `./grafana/dashboards` read-only.
+- Variable `visit` (from dash_visits, value = session key + visit start in UTC). Panels: Visits table (start, length, session prefix, score coloured at 30/60, bait kinds, time to first bait, pace, events, tarpit requests/time; click a start time to open that visit), Selected visit (stats), Score reasons, Bait touched (per decoy / event type / tarpit area: first time, count), Timeline (events + tarpit rows in time order, plus canaries this visit received that came back from another session).
+- Checked through the Grafana API with every panel's query for the v0.5 run visit (12:15:29, 32ef…): score 100, 9 reasons, tarpit 8 requests / 100.369 s, time to first bait 2 s, timeline 22 rows (14 events + 8 tarpit). Matches the v0.5 Step 10 SQL. 8 visits listed in total.
+- Known simplification: the timeline credits a foreign canary reflection only when the issuing event is inside the visit; the scoring's fallback (latest visit started before the reflection) is not mirrored there.

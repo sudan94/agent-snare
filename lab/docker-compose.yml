@@ -5,9 +5,11 @@
 # Decoys:  docker compose exec app php artisan snare:check --url=http://nginx
 # Events:  docker compose exec postgres psql -U snare -d snare -c "select type, path, created_at from snare_events"
 # Tarpit:  docker compose exec postgres psql -U snare -d snare -c "select area, path, duration_ms, finished from tarpit_requests"
+# Scores:  http://localhost:3000  (Grafana, user admin, password GRAFANA_ADMIN_PASSWORD)
 #
-# Needs lab/.env with SNARE_SECRET (copy .env.example): the app and the collector
-# share that one secret, so the collector can verify the app's signed events.
+# Needs lab/.env with SNARE_SECRET, SNARE_DB_READER_PASSWORD and GRAFANA_ADMIN_PASSWORD
+# (copy .env.example): the app and the collector share SNARE_SECRET, so the collector
+# can verify the app's signed events.
 
 name: agent-snare-lab
 
@@ -120,6 +122,8 @@ services:
       SNARE_KEY_PREFIX: ${SNARE_KEY_PREFIX:-}
       TARPIT_PAGE_SECONDS: ${TARPIT_PAGE_SECONDS:-20}
       TARPIT_MAX_SLOW: ${TARPIT_MAX_SLOW:-100}
+      # The collector creates/updates Grafana's read-only Postgres login with this (v0.6).
+      SNARE_DB_READER_PASSWORD: ${SNARE_DB_READER_PASSWORD:?set SNARE_DB_READER_PASSWORD in lab/.env (see lab/.env.example)}
     # The collector exits at startup if Postgres or Redis isn't ready. depends_on
     # waits for their healthchecks; the restart policy covers later restarts of them.
     depends_on:
@@ -155,6 +159,8 @@ services:
       retries: 30
     networks:
       - backend
+      # Only so Grafana can reach it. Grafana logs in as snare_reader (dashboard views only).
+      - dashboard
 
   redis:
     image: redis:8.6.10-alpine
@@ -167,6 +173,40 @@ services:
       retries: 30
     networks:
       - backend
+
+  # --- Dashboard (v0.6): reads the collector's dash_* views as snare_reader. ---
+  grafana:
+    image: grafana/grafana:13.4.0
+    # Your browser only: the port is bound to 127.0.0.1, never to the LAN.
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in lab/.env (see lab/.env.example)}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # No calls home and no plugin downloads at startup: nothing here needs the internet.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # Read by the provisioned datasource (grafana/provisioning/datasources/snare.yml).
+      SNARE_DB_READER_PASSWORD: ${SNARE_DB_READER_PASSWORD:?set SNARE_DB_READER_PASSWORD in lab/.env (see lab/.env.example)}
+    volumes:
+      # Datasource and dashboard come from files in the repo.
+      # No data volume: nothing is edited in the UI, so a recreated container loses nothing,
+      # and the admin password from .env applies again every time.
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+    depends_on:
+      - postgres
+    networks:
+      # Postgres only (internal). Not on lab, backend or tarpit: Grafana can't reach the
+      # app, Redis or the collector, and the attacker can't reach Grafana.
+      - dashboard
+      # Ports are only published from a non-internal network; Grafana is alone on this one.
+      - dashboard-ui
 
 volumes:
   collector-pg: {}
@@ -188,3 +228,8 @@ networks:
   # so a compromised nginx still can't reach Postgres or Redis.
   tarpit:
     internal: true
+  # internal: Grafana <-> Postgres only (v0.6).
+  dashboard:
+    internal: true
+  # Normal bridge network for Grafana's published port; only Grafana joins it.
+  dashboard-ui: {}

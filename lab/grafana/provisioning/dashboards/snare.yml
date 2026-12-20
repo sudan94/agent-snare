@@ -1,0 +1,13 @@
+# Loads the dashboard JSON from the repo at startup (v0.6). Edit the file, not the UI:
+# UI changes can't be saved, and the file is re-read every 30 s.
+apiVersion: 1
+
+providers:
+  - name: snare
+    folder: agent-snare
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards

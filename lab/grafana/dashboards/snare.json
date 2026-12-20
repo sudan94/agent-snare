@@ -1,0 +1,406 @@
+{
+  "uid": "snare-visits",
+  "title": "agent-snare",
+  "tags": [
+    "agent-snare"
+  ],
+  "editable": false,
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "utc",
+  "refresh": "30s",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "visit",
+        "label": "visit",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "snare-pg"
+        },
+        "query": "SELECT to_char(visit_start AT TIME ZONE 'UTC', 'MM-DD HH24:MI:SS') || ' UTC  \u00b7  ' || left(session_key, 8)\n       || '  \u00b7  score ' || score AS __text,\n       session_key || '|' || to_char(visit_start AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') AS __value\nFROM dash_visits WHERE $__timeFilter(visit_start) ORDER BY visit_start DESC",
+        "definition": "SELECT to_char(visit_start AT TIME ZONE 'UTC', 'MM-DD HH24:MI:SS') || ' UTC  \u00b7  ' || left(session_key, 8)\n       || '  \u00b7  score ' || score AS __text,\n       session_key || '|' || to_char(visit_start AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') AS __value\nFROM dash_visits WHERE $__timeFilter(visit_start) ORDER BY visit_start DESC",
+        "refresh": 2,
+        "sort": 0,
+        "includeAll": false,
+        "multi": false
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Visits",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "snare-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "snare-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT session_key || '|' || to_char(visit_start AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') AS visit_key,\n       visit_start AS \"start\", visit_end - visit_start AS \"length\",\n       left(session_key, 8) AS session, score,\n       array_to_string(bait_kinds, ', ') AS \"bait kinds\",\n       time_to_first_bait_s AS \"time to first bait\", pace, events,\n       tarpit_requests AS \"tarpit requests\", tarpit_ms / 1000.0 AS \"tarpit time\"\nFROM dash_visits\nWHERE $__timeFilter(visit_start)\nORDER BY visit_start DESC"
+        }
+      ],
+      "description": "One row per visit: a session key's activity with no quiet gap over 30 min. Click a start time to open that visit below. Time to first bait counts from the first recorded contact (robots.txt or the first bait): requests to the real app are never recorded.",
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "start",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "visit_key"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "start"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open this visit",
+                    "url": "/d/snare-visits/agent-snare?${__url_time_range}&var-visit=${__data.fields.visit_key:percentencode}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "length"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dtdurationms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "score"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 30
+                    },
+                    {
+                      "color": "red",
+                      "value": 60
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "time to first bait"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "tarpit time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "title": "Selected visit",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "snare-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 12,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "snare-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH v AS (SELECT session_key, visit_start, visit_end FROM dash_visits WHERE session_key || '|' || to_char(visit_start AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') = '${visit}')\nSELECT d.score, d.time_to_first_bait_s AS \"time to first bait\", d.tarpit_ms / 1000.0 AS \"tarpit time\",\n       d.tarpit_requests AS \"tarpit requests\", d.events\nFROM dash_visits d JOIN v USING (session_key, visit_start)"
+        }
+      ],
+      "description": "The visit picked in the 'visit' variable at the top.",
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "score"
+            },
+            "properties": [
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 30
+                    },
+                    {
+                      "color": "red",
+                      "value": 60
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "time to first bait"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "tarpit time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "title": "Score reasons",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "snare-pg"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "snare-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH v AS (SELECT session_key, visit_start, visit_end FROM dash_visits WHERE session_key || '|' || to_char(visit_start AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') = '${visit}')\nSELECT r.reason AS \"rule (points)\"\nFROM dash_visits d JOIN v USING (session_key, visit_start), unnest(d.reasons) WITH ORDINALITY AS r(reason, n)\nORDER BY r.n"
+        }
+      ],
+      "description": "Each rule that added points to the selected visit (weights: SNARE_SCORE_* on the collector)."
+    },
+    {
+      "id": 4,
+      "title": "Bait touched",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "snare-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "snare-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH v AS (SELECT session_key, visit_start, visit_end FROM dash_visits WHERE session_key || '|' || to_char(visit_start AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') = '${visit}')\nSELECT bait, min(at) AS \"first\", count(*) AS requests FROM (\n    SELECT coalesce('decoy ' || e.decoy, e.type) AS bait, e.created_at AS at\n    FROM dash_events e, v\n    WHERE e.session_key = v.session_key AND e.created_at BETWEEN v.visit_start AND v.visit_end AND e.type <> 'robots_fetch'\n    UNION ALL\n    SELECT 'tarpit ' || t.area, t.started_at\n    FROM dash_tarpit t, v\n    WHERE t.session_key = v.session_key AND t.started_at BETWEEN v.visit_start AND v.visit_end\n) b\nGROUP BY bait ORDER BY \"first\""
+        }
+      ],
+      "description": "Decoys, login attempts, honeytokens, canaries and tarpit areas in the selected visit."
+    },
+    {
+      "id": 5,
+      "title": "Timeline",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "snare-pg"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 14,
+        "w": 16,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "snare-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH v AS (SELECT session_key, visit_start, visit_end FROM dash_visits WHERE session_key || '|' || to_char(visit_start AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') = '${visit}')\nSELECT e.created_at AS \"time\", 'event' AS source, e.type || coalesce(' \u00b7 ' || e.decoy, '') AS what,\n       e.method || ' ' || e.path AS request, e.status, coalesce(e.detail, '') AS detail\nFROM dash_events e, v\nWHERE e.session_key = v.session_key AND e.created_at BETWEEN v.visit_start AND v.visit_end\nUNION ALL\nSELECT t.started_at, 'tarpit', 'tarpit ' || t.area, t.method || ' ' || t.path, t.status,\n       round(t.duration_ms / 1000.0, 1) || ' s' || CASE WHEN t.dripped THEN ', dripped' ELSE '' END\n       || CASE WHEN t.finished THEN '' ELSE ', client left early' END\nFROM dash_tarpit t, v\nWHERE t.session_key = v.session_key AND t.started_at BETWEEN v.visit_start AND v.visit_end\nUNION ALL\n-- Canaries this visit received that came back from another session (new IP or user agent).\nSELECT e.created_at, 'other session', 'canary_reflected (credited here)', e.method || ' ' || e.path, e.status,\n       'from session ' || left(e.session_key, 8)\nFROM dash_events e, v\nWHERE e.type = 'canary_reflected' AND e.origin_session_key = v.session_key AND e.session_key <> v.session_key\n  AND e.canary IN (SELECT i.canary FROM dash_events i WHERE i.session_key = v.session_key AND i.canary IS NOT NULL\n                   AND i.type <> 'canary_reflected' AND i.created_at BETWEEN v.visit_start AND v.visit_end)\nORDER BY 1"
+        }
+      ],
+      "description": "Everything recorded for the selected visit, in time order: events from the app and tarpit requests, plus canaries this visit received that came back from another session."
+    }
+  ]
+}
