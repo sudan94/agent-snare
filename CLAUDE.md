@@ -148,8 +148,8 @@ Scope:
 - Simple rule-based session score in lite mode
 
 Done when:
-- [ ] A lab run shows the events honeytoken_used and canary_reflected linked to the same session
-- [ ] Normal browsing of the demo app produces no events
+- [x] A lab run shows the events honeytoken_used and canary_reflected linked to the same session
+- [x] Normal browsing of the demo app produces no events
 
 ### v0.4 Python collector (full mode, part 1)
 **Goal:** a sidecar that receives signed events and tracks sessions.

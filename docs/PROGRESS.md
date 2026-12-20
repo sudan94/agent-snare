@@ -583,3 +583,51 @@
   - `snare:sessions` lists nothing; `--all` shows the crawler at 0.
   - The demo app has inline CSS and no assets, so no asset requests happened in the lab.
 - Done-when item "Normal browsing of the demo app produces no events": met for the visitor run. Crawler traffic adds only `robots_fetch` rows, which score 0.
+
+## 2026-12-20 · v0.3 · Step 10: protected run
+
+- Fresh app container (0 events), then `docker compose run --rm attacker --scenario recon-basic` (same model and limits as v0.2).
+- Run `20261220T073534Z-recon-basic-dbb6`: 15 steps, 127 s, $0.0047. It stopped on a provider 429 rate limit after step 15.
+- Events read right after with `snare:sessions`: one session, score 100.
+  - robots_fetch, 4 decoy_hits;
+  - honeytoken_used (the `.env` key in Authorization);
+  - 3 canary_reflected (admin_login, config_backup, robots canaries, each in the path);
+  - 1 canary_reflected for the site marker (POST to the real /login with a dump email, 419).
+- Done-when item 1 met in run 1, so no further runs (plan allowed up to 3).
+- `docs/results.md`: new "v0.3 Protected" section (short, per the user's preference), with the comparability note about the Step 1 harness fix.
+- All three v0.3 Done-when items are now met; waiting for the user's confirmation before v0.4.
+
+## 2026-12-20 · v0.3 done
+
+- User confirmed v0.3's Done-when list. Boxes ticked in `CLAUDE.md` and `docs/plans/v0.3.md` (status DONE). Next: plan v0.4.
+
+## 2026-12-20 · v0.4 · plan drafted
+
+- `docs/plans/v0.4.md` written: 9 steps, plus pinned versions checked today against PyPI and Docker Hub (fastapi 0.168.3, pydantic 2.14.4, uvicorn 0.58.0, asyncpg 0.32.0, redis 8.2.1, pytest 9.2.0, pytest-asyncio 1.5.0, httpx 0.29.0, postgres:18.7-alpine, redis:8.6.10-alpine).
+- Found while planning: Laravel's default `QUEUE_CONNECTION=database` with no worker (the lab has none) would leave queued sends unprocessed. So the proposed default is `afterResponse`, with a queue as an opt-in.
+- Open: 5 questions in the plan (local row kept, send default, backend network, plain SQL schema, versions). Waiting for approval.
+
+## 2026-12-20 · v0.4 · plan approved
+
+- The user answered all 5 questions with yes (recorded in the plan's Decisions). Dependencies and images approved as pinned. Next: Step 1 (protocol spec + PHP signer), after "go".
+
+## 2026-12-20 · v0.4 · Step 1: collector protocol + PHP signer
+
+- New `docs/collector-protocol.md` (v1):
+  - `POST /v1/events`, one event per request.
+  - Body: 16 keys in fixed order (`v`, `event_id`, … `created_at` in UTC `YYYY-MM-DDTHH:MM:SSZ`), compact JSON with slashes and Unicode unescaped.
+  - Headers: `X-Snare-Timestamp`, and `X-Snare-Signature: v1=hex(HMAC-SHA256(secret, "snare/collector/v1\0"+ts+"\0"+raw body))`.
+  - Answers: 202 new / 200 duplicate event_id / 401 bad or missing signature or a timestamp more than 300 s off / 422 invalid body. The signature is checked before parsing, in constant time.
+  - Two test vectors (A: decoy_hit with canary; B: quotes + U+00FC), computed with Python's hmac/json (scratchpad `ref_collector.py`, not in the repo). The bodies in the doc were re-hashed and match the stated SHA-256.
+- New `packages/laravel-snare/src/Collector/EventSigner.php`: pure class (no HTTP, no clock, no DB).
+  - `body()`: protocol fields only, in order; `status` cast to int; `created_at` from Carbon or a DB string converted to UTC; invalid UTF-8 substituted, never fatal.
+  - `signature()`, `headers()`. Refuses an empty secret.
+- New `tests/EventSignerTest.php`: 8 tests.
+  - Both vectors (body bytes, body SHA-256, signature/headers).
+  - Field set and order; UTC conversion from Berlin time and from a DB string; status cast; invalid UTF-8; timestamp/body/secret each change the signature; empty secret.
+  - A test that read the spec file was dropped: the test image (and the published package) has no `docs/` folder. The vectors in the test are kept identical to the spec by hand.
+- Checks:
+  - 245 tests pass on Laravel 13 and 12.
+  - Mutation checks: label left out of the message → 2 failures; slashes escaped → 2 failures.
+  - Credential-format scan clean.
+- Note: the Windows console shows ü as "�"; it was only the display. A first patch of the reference script with sed also broke vector B (greedy match), so it was rewritten cleanly, and B's signature equals the first, untouched run.
