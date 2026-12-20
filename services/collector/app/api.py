@@ -63,4 +63,10 @@ async def receive_event(request: Request) -> JSONResponse:
         # retry, the retry would be a duplicate, and the session would never be
         # counted anyway. So: log it (no personal data, just the id) and accept.
         log.exception("session update failed for event %s", event.event_id)
+
+    # Background recompute (v0.6): never waits, never fails the intake. A reflected
+    # canary also changes the score of the session that received it.
+    state.scores.request(event.session_key)
+    if event.type == "canary_reflected" and event.origin_session_key != event.session_key:
+        state.scores.request(event.origin_session_key)
     return JSONResponse({"status": "stored"}, status_code=202)

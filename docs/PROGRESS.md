@@ -1329,3 +1329,12 @@
 - Added `app/scoring/store.py`: `ScoreStore(pool, weights, gap).recompute(session_key)`: one transaction, `pg_advisory_xact_lock(LOCK_SPACE, hashtext(session_key))`, read events (own + origin) and tarpit rows, split into visits, score, delete + insert all rows of that session key.
 - Added `tests/test_scoring_store.py` (11 tests, real Postgres). Collector suite: 377 passed, 0 skipped. Mutation checks 7/7 caught; with the lock removed, the 12-writer concurrency test alone fails too (stale overwrite is real).
 - Not wired into intake/tarpit yet (Step 4); the lab collector still runs the old image.
+
+## 2026-12-20 · v0.6 · Step 4a: automatic recompute
+
+- Step 4 split: 4a scheduler + wiring, 4b rescore command for existing data.
+- Added `services/collector/app/scoring/schedule.py`: `ScoreScheduler.request(session_key)` (never waits, never raises); at most one running recompute per session key; any number of requests during a run coalesce into exactly one more run; errors logged by type only; `drain(timeout)` at shutdown.
+- Wiring: `api.py` requests after a NEW event (not duplicates), plus the origin session for a reflected canary; `tarpit/record.py` requests after a successful Postgres insert; `main.py` builds `ScoreStore` with the settings' weights and gap; shutdown order tarpit drain → score drain → Redis/pool close. An injected test store gets no scoring.
+- Added `tests/test_scoring_schedule.py` (15 tests: 9 unit with a gated fake store, 6 wiring incl. real Postgres/Redis). Collector suite: 392 passed.
+- Mutation checks 11/11 caught after two test fixes: the origin test now waits for the origin's score before the reflection arrives; the shutdown order is tested directly (a timing test missed it because the Redis close gives a fast recompute time to finish).
+- Lab: collector rebuilt (`docker compose up -d --build collector`), one tarpit request (UA `lab-check-step4a/1.0`) → `session_scores` row within 2 s (score 0, bait {tarpit}, 1 request, 20047 ms). No warnings in the log. Old data not scored yet (4b).

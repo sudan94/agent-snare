@@ -11,6 +11,7 @@ import asyncio
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import timedelta
 
 from fastapi import FastAPI
 from redis.asyncio import Redis
@@ -19,6 +20,8 @@ from app.api import router
 from app.content.generator import Generator
 from app.content.session_key import session_key
 from app.content.site import FakeSite
+from app.scoring.schedule import ScoreScheduler
+from app.scoring.store import ScoreStore
 from app.sessions import SessionRecorder, SessionTracker
 from app.settings import ConfigError, Settings
 from app.store import EventStore
@@ -67,8 +70,13 @@ def create_app(
                 stack.push_async_callback(redis.aclose)
                 await redis.ping()  # from_url doesn't connect yet; fail at startup, not on the first event
                 app.state.sessions = tracker = SessionTracker(redis, ttl_seconds=settings.session_ttl_seconds)
+            if pool is not None:
+                app.state.scores = ScoreScheduler(ScoreStore(
+                    pool, settings.score_weights, timedelta(minutes=settings.visit_gap_minutes)))
+                # Runs after the tarpit drain below (whose recordings still request scores), before the pool closes.
+                stack.push_async_callback(app.state.scores.drain)
             if tarpit_recorder is None and (pool or tracker):
-                app.state.tarpit.recorder = TarpitRecorder(pool, tracker)
+                app.state.tarpit.recorder = TarpitRecorder(pool, tracker, app.state.scores)
             # Pushed last, so it runs first at shutdown: recordings finish before pool and Redis close.
             stack.push_async_callback(app.state.tarpit.drain)
             yield
@@ -84,6 +92,9 @@ def create_app(
         app.state.sessions = sessions
     # Injected so tests can check the timestamp window without sleeping.
     app.state.clock = clock
+    # Scoring needs Postgres: off (requests ignored) until the lifespan opens the pool.
+    # An injected store is a test's own; it gets no scoring.
+    app.state.scores = ScoreScheduler(None)
     app.include_router(router)
 
     # The tarpit (served to attackers through nginx). sleep is injected so tests don't wait.

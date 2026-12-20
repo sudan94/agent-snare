@@ -15,6 +15,7 @@ from typing import Protocol
 
 import asyncpg
 
+from app.scoring.schedule import ScoreScheduler
 from app.sessions import SessionTracker
 from app.tarpit.pages import PREFIXES
 
@@ -57,9 +58,11 @@ class NoRecorder:
 
 
 class TarpitRecorder:
-    def __init__(self, pool: asyncpg.Pool | None, sessions: SessionTracker | None) -> None:
+    def __init__(self, pool: asyncpg.Pool | None, sessions: SessionTracker | None,
+                 scores: ScoreScheduler | None = None) -> None:
         self._pool = pool
         self._sessions = sessions
+        self._scores = scores
 
     async def record(self, visit: TarpitVisit) -> None:
         if self._pool is not None:
@@ -69,6 +72,9 @@ class TarpitRecorder:
                     visit.bytes_sent, visit.dripped, visit.finished, visit.started_at, visit.duration_ms)
             except Exception as error:  # a background task: nobody else would see it
                 log.warning("tarpit request not stored in Postgres: %s", type(error).__name__)
+            else:
+                if self._scores is not None:   # only a stored row can change the score
+                    self._scores.request(visit.session_key)
         if self._sessions is not None:
             try:
                 await self._sessions.record_tarpit(visit.session_key, visit.started_at, visit.duration_ms)
