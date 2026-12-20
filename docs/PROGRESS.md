@@ -690,3 +690,45 @@
   - A looser signature regex survives: equivalent mutant, because `compare_digest` compares the whole `v1=…` string anyway.
   - Credential-format scan clean.
 - Open question: none.
+
+## 2026-12-20 · v0.4 · Step 4: Postgres storage
+
+- New in `services/collector/`:
+  - `app/schema.sql`: table `snare_events`. Its key and constraints:
+    - `event_id uuid PRIMARY KEY`, which makes intake idempotent.
+    - CHECKs on `v`, `type` and `status`; column lengths as in the model.
+    - `created_at` plus `received_at` (default `now()`), both timestamptz.
+    - Indexes on `(session_key, created_at)` and a partial index on `canary`.
+    - `ip` is varchar, not inet: the collector stores what Laravel saw.
+  - `app/store_pg.py`: `PostgresEventStore.connect(dsn)` creates an asyncpg pool and applies the schema.
+    - Schema apply: inside a transaction holding `pg_advisory_xact_lock`, so workers starting together don't race on `CREATE TABLE IF NOT EXISTS`.
+    - `add()`: one statement, `INSERT … ON CONFLICT (event_id) DO NOTHING RETURNING event_id`; a row back means new, none means duplicate. The first copy wins.
+  - `pyproject.toml`: asyncpg 0.32.0; pytest-asyncio 1.5.0 in the test extra (both approved pins); `schema.sql` as package data.
+  - `compose.test.yml`: throwaway `postgres:18.7-alpine` on tmpfs, plus the test image with `TEST_DATABASE_URL`.
+  - `tests/test_store_pg.py`: 8 tests:
+    - every field round-trips (ü, quotes, UTC);
+    - nulls stay null;
+    - a duplicate keeps the first copy;
+    - 10 concurrent copies of one event → stored once;
+    - several events;
+    - 4 parallel schema applies plus a repeat;
+    - DB CHECKs reject a bad type/status/v;
+    - intake end to end into Postgres (202, then 200).
+    - Skipped (and listed with `-rs`) when no database is configured.
+- Checks:
+  - 64 tests pass with Postgres. With the plain `docker run`: 56 pass, 8 skipped.
+  - `schema.sql` is present in the installed package (checked from `/`, outside the source folder).
+  - Mutation checks:
+
+    | Mutation | Result |
+    |---|---|
+    | no ON CONFLICT | 3 failures |
+    | overwrite on conflict | 3 failures |
+    | `add()` always True | 3 failures |
+    | no advisory lock | 1 failure, 4 of 4 runs, UniqueViolationError on the catalog |
+    | no type CHECK | 1 failure |
+    | no IF NOT EXISTS | 1 failure |
+    | timestamp without time zone | 8 failures |
+
+  - Credential-format scan clean.
+- Not yet: the running app still uses the in-memory store. Connecting it to Postgres (a `DATABASE_URL` setting, opening and closing the pool at startup and shutdown) is in no step of the plan. Proposed as Step 4b.

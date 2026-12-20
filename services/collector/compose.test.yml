@@ -1,0 +1,31 @@
+# Test-only stack: the collector's tests against a real, throwaway Postgres.
+#   docker compose -f compose.test.yml run --rm --build tests
+#   docker compose -f compose.test.yml down
+# The password below is not a secret: the database lives in memory (tmpfs) and
+# is only reachable on this compose project's own network.
+name: snare-collector-test
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: snare
+      POSTGRES_PASSWORD: snare-test-only
+      POSTGRES_DB: snare_test
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "snare", "-d", "snare_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  tests:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TEST_DATABASE_URL: postgresql://snare:snare-test-only@postgres:5432/snare_test
+    # -rs lists skipped tests, so a missing database can't hide behind "passed".
+    command: ["python", "-m", "pytest", "-q", "-rs", "-p", "no:warnings"]
