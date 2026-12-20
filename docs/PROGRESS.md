@@ -921,3 +921,37 @@
 
   - Credential-format scan clean.
 - Note for Step 9: the lab image runs `migrate` at build time, so the lab needs `docker compose up -d --build app` to get the new column.
+
+## 2026-12-20 · v0.4 · Step 8a: SendEventToCollector job (Step 8 split into 8a/8b, user's "go")
+
+- New `src/Jobs/SendEventToCollector.php` (implements ShouldQueue; `$tries = 3`, `$backoff = [10, 60]`). It carries the row's attributes as a plain array, so it serializes for a queue.
+  - Lite mode (no url) → returns without HTTP.
+  - Builds the body and headers with `EventSigner`. The timestamp comes from `now()`, so tests can freeze it.
+  - POSTs to `<url>/v1/events` with `timeout` and `connectTimeout` from config, and `withoutRedirecting()`: a redirect would carry the signed event, with IPs, to another host.
+  - 202/200 = delivered. 4xx (401, 422, 413, 3xx) = reported, never retried.
+  - Connection errors and 5xx: thrown on a real queue (the worker retries); reported when the job runs as a `SyncJob` (after the response) or directly.
+  - No secret → reported, nothing sent.
+- New `src/Collector/CollectorException.php`: messages carry event_id, HTTP status and a hint ("is SNARE_SECRET the same on both sides?", the 422 field names). Never IP, UA or the body.
+- New `tests/CollectorSendTest.php` (16):
+  - body byte-identical to spec vector A and signature = vector A, built from a DB-shaped row ("200" as a string, extra `id`, DB date format);
+  - trailing slash in the url; 200 duplicate is fine; lite mode sends nothing;
+  - 401 reported without personal data; 422 with field names;
+  - down or 500 after the response → reported, not thrown, also through the real `dispatchSync` (SyncJob);
+  - on a queue: down/503 → thrown, 401 → reported, not failed, not released;
+  - redirect not followed; timeout and connect timeout from config; no secret; serializes.
+- Checks:
+  - 271 tests pass on Laravel 13 and 12.
+  - Mutation checks:
+
+    | Mutation | Result |
+    |---|---|
+    | redirects followed | 1 failure |
+    | never retry on a queue | 2 failures |
+    | throw also as SyncJob | 1 error, caught only by the real-dispatcher test |
+    | 4xx retried like 5xx | 1 error |
+    | timeout ignored | 1 failure |
+    | 200 seen as failure | 1 failure |
+    | timestamp not from the clock | 1 failure |
+
+  - Credential-format scan clean.
+- Not yet: nothing dispatches the job (Step 8b).
