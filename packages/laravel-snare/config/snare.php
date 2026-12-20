@@ -106,6 +106,19 @@ return [
     ],
 
     /*
+    | Full mode only: the tarpit the collector serves (endless slow listings).
+    | Your web server sends these prefixes to the collector instead of Laravel.
+    | When snare.collector.url is set they are added to robots.txt under
+    | Disallow, so well-behaved crawlers stay out. In lite mode nothing serves
+    | them, so they are left out of robots.txt.
+    |
+    | Must match the collector's prefixes. Each entry must start with "/".
+    */
+    'tarpit' => [
+        'paths' => ['/backup/', '/old-admin/', '/api/v0/'],
+    ],
+
+    /*
     | The decoys. Each one can be switched off or moved to another path.
     | A decoy is skipped automatically if the app already has a real route
     | on the same path; `php artisan snare:check` reports such skips.

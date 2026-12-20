@@ -11,7 +11,8 @@ use Illuminate\Routing\Router;
 
 /**
  * robots.txt with a Disallow line for every decoy, so well-behaved crawlers
- * never touch them, plus one path holding the visitor's canary.
+ * never touch them, plus one path holding the visitor's canary. In full mode
+ * the collector's tarpit prefixes are listed too.
  *
  * Nobody but this file mentions /staging-<canary>/, and the file says "do not
  * go there". A request for it means the visitor read robots.txt and went
@@ -35,6 +36,10 @@ final class RobotsController
             $lines[] = "Disallow: $path";
         }
 
+        foreach ($this->tarpitPaths($config) as $path) {
+            $lines[] = "Disallow: $path";
+        }
+
         $lines[] = 'Disallow: /staging-'.$canary->for($sessionKey->for($request), 'robots').'/';
 
         $extra = array_filter((array) $config->get('snare.robots.extra', []), 'is_string');
@@ -46,6 +51,28 @@ final class RobotsController
         return new Response(implode("\n", $lines)."\n", 200, [
             'Content-Type' => 'text/plain; charset=UTF-8',
         ]);
+    }
+
+    /**
+     * The tarpit prefixes, only in full mode: in lite mode nothing serves
+     * them, and listing paths that just 404 would be a tell. Entries that are
+     * not a plain path starting with "/" are skipped, so a typo in the config
+     * can't put a broken line (or a line break) into robots.txt.
+     *
+     * @return list<string>
+     */
+    private function tarpitPaths(Config $config): array
+    {
+        if (! $config->get('snare.collector.url')) {
+            return [];
+        }
+
+        $paths = array_filter(
+            (array) $config->get('snare.tarpit.paths', []),
+            fn ($path) => is_string($path) && preg_match('#\A/[A-Za-z0-9._~/-]*\z#', $path) === 1,
+        );
+
+        return array_values(array_unique($paths));
     }
 
     /**

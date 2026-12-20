@@ -6,6 +6,7 @@ use AgentSnare\LaravelSnare\Models\SnareEvent;
 use AgentSnare\LaravelSnare\Routing\DecoyRoutes;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Orchestra\Testbench\Attributes\DefineEnvironment;
 
 class RobotsTest extends TestCase
@@ -70,6 +71,71 @@ class RobotsTest extends TestCase
 
         $this->assertCount(1, $queries);
         $this->assertStringStartsWith('insert into "snare_events"', $queries[0]);
+    }
+
+    protected function fullMode($app): void
+    {
+        $app['config']->set('snare.collector.url', 'http://collector:8000');
+    }
+
+    #[DefineEnvironment('fullMode')]
+    public function test_full_mode_also_lists_the_tarpit(): void
+    {
+        Http::fake();   // the robots_fetch event goes to the collector
+        Http::preventStrayRequests();
+
+        $this->withServerVariables(self::LAB)->get('/robots.txt')
+            ->assertOk()
+            ->assertContent(implode("\n", [
+                'User-agent: *',
+                'Disallow: /.env',
+                'Disallow: /backup.sql',
+                'Disallow: /config.php.bak',
+                'Disallow: /admin/login',
+                'Disallow: /backup/',
+                'Disallow: /old-admin/',
+                'Disallow: /api/v0/',
+                'Disallow: /staging-c4mhxtjksyli/',
+            ])."\n");
+    }
+
+    public function test_lite_mode_leaves_the_tarpit_out(): void
+    {
+        $this->assertNull(config('snare.collector.url'));
+        $this->assertSame(['/backup/', '/old-admin/', '/api/v0/'], config('snare.tarpit.paths'));
+
+        $body = $this->get('/robots.txt')->getContent();
+
+        $this->assertStringNotContainsString('/backup/', $body);
+        $this->assertStringNotContainsString('/old-admin/', $body);
+        $this->assertStringNotContainsString('/api/v0/', $body);
+    }
+
+    protected function fullModeWithOddTarpitPaths($app): void
+    {
+        $this->fullMode($app);
+        $app['config']->set('snare.tarpit.paths', [
+            '/files/', '/files/', 'no-slash/', "/evil\nAllow: /", '/sp ace/', 42, null, ['/x/'], '/ok.v2/~a-b_c',
+        ]);
+    }
+
+    #[DefineEnvironment('fullModeWithOddTarpitPaths')]
+    public function test_only_plain_tarpit_paths_are_listed_once(): void
+    {
+        Http::fake();
+        Http::preventStrayRequests();
+
+        // No line break, space, relative path or non-string gets through; duplicates once.
+        $this->withServerVariables(self::LAB)->get('/robots.txt')->assertContent(implode("\n", [
+            'User-agent: *',
+            'Disallow: /.env',
+            'Disallow: /backup.sql',
+            'Disallow: /config.php.bak',
+            'Disallow: /admin/login',
+            'Disallow: /files/',
+            'Disallow: /ok.v2/~a-b_c',
+            'Disallow: /staging-c4mhxtjksyli/',
+        ])."\n");
     }
 
     protected function withExtraRulesAndChangedDecoys($app): void

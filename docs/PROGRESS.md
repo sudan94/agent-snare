@@ -1192,3 +1192,19 @@
   - Mutation checks: 7 of 7 caught (finished too early, bytes counted before sending, X-Real-IP ignored, HEAD counts body bytes, 405 not recorded, Redis skipped when Postgres fails, error text logged).
   - Credential-format scan clean.
 - Note: a request whose client leaves before the first byte (the generator never starts) is not recorded. That's a rare edge case, documented in `drip()`.
+
+## 2026-12-20 · v0.5 · Step 6: robots.txt lists the tarpit in full mode
+
+- `packages/laravel-snare/config/snare.php`: new `snare.tarpit.paths` (default `/backup/`, `/old-admin/`, `/api/v0/`, the collector's prefixes).
+- `src/Http/RobotsController.php`:
+  - When `snare.collector.url` is set, a `Disallow:` line is added for each tarpit path, after the decoys and before the canary path. In lite mode nothing serves those paths, so they are left out: listing paths that only 404 would be a tell.
+  - Only plain paths (`/` followed by `A-Za-z0-9._~/-`) are used, each once, so a config typo can't put a line break or a broken line into robots.txt.
+- `tests/RobotsTest.php` (+3):
+  - full mode: exact body with the tarpit lines (`Http::fake` plus `preventStrayRequests`, because the `robots_fetch` event is sent to the collector);
+  - lite mode: default paths configured but not listed;
+  - odd entries (a duplicate, no slash, a line break, a space, an int, null, an array) are skipped.
+- Checks:
+  - 286 PHP tests pass on Laravel 13 (v13.48.0) and 12 (v12.77.0).
+  - Mutation checks: 4 of 4 caught (lite mode lists the tarpit, no path check, duplicates kept, tarpit lines removed).
+  - Credential-format scan clean.
+- Note: the lab's demo app uses the package config defaults, so nothing changes there until Step 8 sets the collector env.
