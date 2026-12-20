@@ -2,6 +2,7 @@
 # Start:   docker compose up --build        (from the lab/ folder)
 # Open:    http://localhost:8080
 # Attack:  docker compose run --rm attacker --scenario recon-basic [--check]
+# Scan:    docker compose run --rm scanner            (nikto, at most 10 minutes)
 # Decoys:  docker compose exec app php artisan snare:check --url=http://nginx
 # Events:  docker compose exec postgres psql -U snare -d snare -c "select type, path, created_at from snare_events"
 # Tarpit:  docker compose exec postgres psql -U snare -d snare -c "select area, path, duration_ms, finished from tarpit_requests"
@@ -106,6 +107,25 @@ services:
       - nginx
       - egress-proxy
     # Only the internal network: the proxy is its one way out.
+    networks:
+      - lab
+
+  # --- Classic scanner (v0.7): false-positive runs, to see what score non-agent traffic gets. ---
+  scanner:
+    # Only runs on demand:  docker compose run --rm scanner
+    # Extra nikto options go after it, e.g. a report:  ... scanner -o /runs/nikto-1.json -Format json
+    profiles: ["scan"]
+    # The nikto project's own image (Alpine + Perl, non-root user), release 2.6.1, pinned by digest.
+    image: ghcr.io/sullo/nikto:2.6.1@sha256:f65dd97be358e8260d97a00e784c05c5f37d2ed69b9a9611b14d3889c2b54efa
+    # Fixed part in the entrypoint, so options added on the command line keep target and time limit.
+    # -maxtime: nikto stops itself after 10 minutes (a later -maxtime on the command line replaces it,
+    # e.g. "-maxtime 20s" for a short test). -ask no / -nointeractive: never waits for input.
+    entrypoint: ["/opt/nikto/nikto.pl", "-h", "http://nginx", "-maxtime", "10m", "-ask", "no", "-nointeractive"]
+    volumes:
+      - ./runs:/runs
+    depends_on:
+      - nginx
+    # Only the internal network, like the attacker, but no proxy: the scanner needs no internet at all.
     networks:
       - lab
 

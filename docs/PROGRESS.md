@@ -1404,3 +1404,19 @@
 - Live check on the 3 recon runs: baseline b202 -> no visit (correct, no package); v0.5 run f95c -> ambiguous (the v0.5 probe started a visit 12 s after the agent, both inside the window); v0.6 run f931 -> one visit, score 100, matches the dashboard.
 - Added `tests/test_summarize.py`. Attacker suite: 172 passed. Mutation checks 8/8 caught. Credential grep: clean.
 - Open question: none.
+
+## 2026-12-20 · v0.7 · Step 3: matrix runner
+- New `lab/attacker-agent/attacker/matrix.py` (next to `summarize`, same deviation from `lab/analysis/` as Step 2). Runs on the host and drives `docker compose`.
+- `python -m attacker.matrix` = dry run (prints the 20 runs, limits, budget rule and the attack command; starts nothing). `--run` really runs. Options: `--model` (repeatable), `--rounds` (1-20, default 5), `--budget` (default 3.00, ceiling 20), `--max-run-cost` (default 1.00, at most the budget).
+- Order is round-robin (per round: baseline A, baseline B, protected A, protected B) so provider slowness over time hits both conditions alike.
+- Condition switch = `docker compose up -d app nginx` with SNARE_ENABLED/TARPIT set for the process, then verified (app's SNARE_ENABLED and nginx's mounted tarpit file). Every compose command carries the condition, because `compose run attacker` would otherwise recreate nginx with lab/.env's values. Limits are pinned per run with `-e` (30 steps, MAX_COST_USD, 30 s).
+- Budget: a run starts only if spent + its own limit fits the total, so the total can't be exceeded. Spend comes from the transcript; unknown = full run limit. Stops at the first abnormal run; always switches back to protected (also on Ctrl+C). Manifest `lab/runs/matrix-<ts>.json` written after every run; at the end the Step 2 summary table goes to `matrix-<ts>.md`.
+- Live check (free): switched to baseline and back, both verified, `--check` OK for both conditions with the Llama model. No paid run yet.
+- Added `tests/test_matrix.py` (27 tests). Attacker suite: 199 passed. Mutation checks 13/13 caught. Credential grep: clean.
+- Open question: none.
+
+## 2026-12-20 · v0.7 · Step 4: nikto scanner
+- `lab/docker-compose.yml`: new `scanner` service, profile `scan` (only `docker compose run --rm scanner`), image `ghcr.io/sullo/nikto:2.6.1` pinned by digest (your choice; plan addendum 1). Entrypoint fixes target `http://nginx`, `-maxtime 10m`, `-ask no`, `-nointeractive`; extra options append (e.g. `-o /runs/nikto-1.json -Format json`). Only on the internal `lab` network, no proxy.
+- Checked live: runs as uid 100 (nikto); reaches nginx; no internet (DNS fails, 1.1.1.1 "network unreachable"); collector, postgres, redis, grafana not resolvable. `app` resolves (on `lab` since v0.1, same as for the attacker).
+- Time limit: a test scan with `-maxtime 20s` (a later -maxtime replaces the entrypoint's) ended after 21 s. Run in the baseline condition and switched back to protected: 0 new events in the collector, 0 tarpit requests, 0 in the app's table, so no data for Step 6 was used up.
+- Open question: none.
