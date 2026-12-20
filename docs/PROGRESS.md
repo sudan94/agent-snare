@@ -1047,3 +1047,28 @@
     `isalnum()` instead of the category check survives, but it's an equivalent mutant: in Python 3.14 both agree on every code point (checked over all of Unicode).
   - Credential-format scan clean.
 - For Step 2: add the rejection vector and the two slug cases to the shared fixture, so PHP checks them as well.
+
+## 2026-12-20 · v0.5 · Step 2: shared content fixture (PHP and Python check the same file)
+
+- New `packages/laravel-snare/tests/fixtures/content-vectors.json` (289 KB, one vector per line):
+  - spec version, ALNUM, the word lists;
+  - 1,650 generator vectors: every helper; Unicode, empty, spaced and over-two-block paths; rejection-heavy ranges and alphabets; 4 secrets including non-ASCII and over-64-byte;
+  - site values for 23 name/prefix cases (incl. İstanbul, the Kelvin sign, NBSP, 60/61 characters, invalid prefixes) plus one for another secret;
+  - 20 session keys (IPv6, nulls, quotes, ü).
+- New `packages/laravel-snare/tests/SharedVectorsTest.php`: builds the fixture from the PHP classes.
+  - `SNARE_WRITE_VECTORS=1` (with the fixtures folder mounted) writes it; otherwise it must be byte-identical.
+  - It also checks coverage (all six helpers, the counts, the word lists, the spec's rejection vector).
+- New `services/collector/tests/test_shared_vectors.py`: checks every vector, site value, session key and word list in Python. `compose.test.yml` mounts the fixtures folder read-only at `/shared`; a plain `docker run` skips it (listed by `-rs`).
+- `docs/decoy-content-spec.md`: rejection vector, fixture section, the slug cases.
+- Problems on the way:
+  1. A helper named `run()` overrides PHPUnit's final `run()`, the same trap as in v0.3 (renamed to `callHelper()`).
+  2. The first fixture was a 2.9 MB full cross product, pretty-printed with each `pick` list repeated. Restructured: lists once (by name), the full matrix only for `test-secret`, one line per vector.
+  3. The full PHP suite hung for over 10 minutes. The image still held the old fixture, so the comparison failed and PHPUnit built a diff of two huge arrays. The test now compares bytes and reports only the first differing entry: a changed value fails in under 1 s and names `generator[1]`.
+- Checks:
+  - PHP: 283 tests on Laravel 13 and 12.
+  - Python: 153 tests with Postgres/Redis and the fixture.
+  - Drift checks:
+    - PHP: a value changed in the file → fails (<1 s); word-list order changed in FakeSite → fails.
+    - Python: each of these makes the shared test fail: word-list order, a non-UTF-8 secret, urlsafe base64, Unicode `lower()`, a 31-character session key.
+  - My first PHP drift check "passed" only because busybox `sed` doesn't support `0,/re/` and changed nothing; redone with PHP.
+  - Credential-format scan clean.

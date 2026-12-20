@@ -40,5 +40,8 @@ services:
     environment:
       TEST_DATABASE_URL: postgresql://snare:snare-test-only@postgres:5432/snare_test
       TEST_REDIS_URL: redis://redis:6379/0
+    volumes:
+      # The fixture laravel-snare generates and commits: both sides must match it.
+      - ../../packages/laravel-snare/tests/fixtures:/shared:ro
     # -rs lists skipped tests, so a missing database can't hide behind "passed".
     command: ["python", "-m", "pytest", "-q", "-rs", "-p", "no:warnings"]

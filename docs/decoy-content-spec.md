@@ -1,6 +1,6 @@
 # Decoy content generator: specification (snare/v1)
 
-Laravel (`packages/laravel-snare/src/Content/Generator.php`) and the Python collector (v0.5) must produce **byte-for-byte identical** decoy values for the same secret, path and label. Inconsistent decoys give a honeypot away. This document is the shared definition. Change the code on both sides together, or bump the version string.
+Laravel (`packages/laravel-snare/src/Content/Generator.php`) and the Python collector (`services/collector/app/content/`) must produce **byte-for-byte identical** decoy values for the same secret, path and label. Inconsistent decoys give a honeypot away. This document is the shared definition. Change the code on both sides together, or bump the version string.
 
 ## Inputs
 
@@ -80,8 +80,15 @@ Alphabet `ALNUM` = `ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01234567
 | `test-secret` | `/config.php.bak` | `password` | `string(20, ALNUM)` | `BNCk4LsDtyJLqpPhXGKF` |
 | `test-secret` | `/config.php.bak` | `short` | `string(8, "abc")` | `baacacac` |
 | `other-secret` | `/.env` | `app_key` | `hex(16)` | `a000bad215c91af7` |
+| `test-secret` | `/x` | `reject.1` | `int(0, 2999999999)` | `2887723409` (the first word, 4205680761, is rejected) |
 
 The `bytes(40)` vector covers two blocks (32 + 8 bytes), so it also checks the block counter.
+
+### Shared fixture (v0.5)
+
+`packages/laravel-snare/tests/fixtures/content-vectors.json` holds about 1,650 generator vectors (every helper, Unicode and long paths, rejection cases), the word lists, the site values for 23 app names and prefixes, and 20 session keys. `tests/SharedVectorsTest.php` generates it from the PHP code and fails if the committed file differs; the collector's `tests/test_shared_vectors.py` checks the same file (mounted by its `compose.test.yml`). A change to either implementation without the other fails a test. Regenerate it only for an intended change, together with this spec and the Python mirror.
+
+Slug cases where a naive port differs (checked in the fixture): `İstanbul Bank` → `stanbul-bank`, `Kiel Labs` with the Kelvin sign U+212A → `iel-labs` (PHP's `strtolower` lowercases A–Z only).
 
 ## Session key
 
