@@ -649,3 +649,44 @@
   - `__pycache__` and `*.egg-info` already gitignored.
 - Warning seen: Starlette's TestClient says testing via `httpx` is deprecated in favour of `httpx2`. It still works; not switching (that would be a new dependency).
 - Note for Step 6: the lab app's `SNARE_SECRET` is generated inside the image by `snare:install`. The collector needs the same secret, so Step 6 must pass one secret from `lab/.env` to both.
+
+## 2026-12-20 · v0.4 · Step 3: signed intake
+
+- New in `services/collector/app/` (4 source files, one more than usual, all small):
+  - `signing.py`: `expected_signature()` and `verify()`.
+    - The headers must match strict formats: timestamp `^(0|[1-9][0-9]{0,11})$`, signature `^v1=<64 lowercase hex>$`.
+    - Constant-time compare with `hmac.compare_digest`; window ±300 s (`now` is passed in, so tests use a fixed clock).
+  - `models.py`: Pydantic `Event`. strict mode, `extra="forbid"`, frozen, all 16 keys required.
+    - Formats are checked for session_key, canary, password_hmac and UUID.
+    - `created_at` must be exactly `YYYY-MM-DDTHH:MM:SSZ`.
+  - `store.py`: `EventStore` protocol plus `MemoryEventStore` (Step 4 adds the Postgres one).
+  - `api.py`: `POST /v1/events`. Order of checks:
+    1. size limit of 16 KB → 413;
+    2. signature over the raw bytes → 401 `{"error":"unauthorized"}`;
+    3. parse → 422 with field names only;
+    4. store → 202 stored / 200 duplicate.
+  - `main.py`: `create_app(settings, store, clock)` so tests can inject a store and a clock.
+- Tests:
+  - `tests/test_signing.py`: both spec vectors (body SHA-256 and signature), tampering, 12 malformed headers, the window edges ±300/±301.
+  - `tests/test_intake.py`: stored/duplicate, 401 cases, broken JSON with a bad signature still 401 (never parsed), 14 invalid-but-signed bodies → 422 with only `error` + `fields`, 413, 405, vector B's body shape (quotes, ü) stored.
+- Checks:
+  - 56 tests pass in the image.
+  - Mutation checks:
+
+    | Mutation | Failures |
+    |---|---|
+    | signature always ok | 8 |
+    | no skew check | 2 |
+    | one-sided skew | 2 |
+    | no label | 2 |
+    | parse before verify | 15 |
+    | no body limit | 1 |
+    | duplicate answered 202 | 1 |
+    | lax (non-strict) model | 1 |
+    | extra keys allowed | 1 |
+    | error values echoed in 422 | 14 |
+
+    The last one first survived: the test only looked for a long run of the input text, and Pydantic shortens inputs. The test now pins the exact 422 shape.
+  - A looser signature regex survives: equivalent mutant, because `compare_digest` compares the whole `v1=…` string anyway.
+  - Credential-format scan clean.
+- Open question: none.

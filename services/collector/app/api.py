@@ -1,0 +1,53 @@
+"""POST /v1/events: the signed intake (docs/collector-protocol.md).
+
+Order of checks matters: size, then signature, then parsing. An unsigned or
+forged request is rejected before its body is parsed at all.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
+
+from app.models import Event
+from app.signing import verify
+
+# One event is well under 8 KB (path 2048 + user agent 1000 + small fields).
+MAX_BODY_BYTES = 16 * 1024
+
+router = APIRouter()
+
+
+@router.post("/v1/events")
+async def receive_event(request: Request) -> JSONResponse:
+    state = request.app.state
+
+    declared = request.headers.get("content-length")
+    if declared is not None and (not declared.isdigit() or int(declared) > MAX_BODY_BYTES):
+        return JSONResponse({"error": "body too large"}, status_code=413)
+    body = await request.body()
+    if len(body) > MAX_BODY_BYTES:
+        return JSONResponse({"error": "body too large"}, status_code=413)
+
+    if not verify(
+        state.settings.secret,
+        request.headers.get("x-snare-timestamp"),
+        request.headers.get("x-snare-signature"),
+        body,
+        now=state.clock(),
+        max_skew_seconds=state.settings.max_skew_seconds,
+    ):
+        # Deliberately vague: no hint whether the signature, the format or the time was wrong.
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+
+    try:
+        event = Event.model_validate_json(body)
+    except ValidationError as error:
+        # Only the field names, never the values (they may hold personal data).
+        fields = sorted({".".join(str(p) for p in e["loc"]) or "body" for e in error.errors()})
+        return JSONResponse({"error": "invalid event", "fields": fields}, status_code=422)
+
+    if await state.store.add(event):
+        return JSONResponse({"status": "stored"}, status_code=202)
+    return JSONResponse({"status": "duplicate"}, status_code=200)
