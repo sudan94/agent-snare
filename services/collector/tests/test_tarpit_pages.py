@@ -164,7 +164,8 @@ def test_api_index_and_keys():
     ("/backup/../etc/", 404), ("/backup/./", 404), ("/backup//daily/", 404),
     ("/backup/<script>/", 404), ("/backup/a b/", 404), ("/other/", 404),
     ("/backup/" + "x/" * 300, 404),                 # over MAX_PATH
-    ("/backup/db-full-2026-11-03.sql", 404),        # files come in Step 3b
+    ("/backup/db-full-2026-11-03.sql", 404),        # a file the listing does not show
+    ("/old-admin/passwords.txt", 404),
     ("/api/v0/nothing", 404), ("/api/v0/users/abc", 404), ("/api/v0/users/1/2", 404),
 ])
 def test_odd_paths(path, status):

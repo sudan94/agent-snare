@@ -155,3 +155,28 @@ Served only by the Python collector (`services/collector/app/tarpit/pages.py`). 
   - `/api/v0/{users,orders,invoices,exports}?cursor=<16 hex>` returns 15–20 records and `next` = `hex(key,"next",16)`, endless.
   - `/{collection}/{id}` returns the same record that a list page shows for that id.
 - **Drip:** each page is `head` + `items` + `tail`. The server sends `head` at once and `items` one at a time.
+
+### Tarpit file bodies (`app/tarpit/files.py`)
+
+- **When a file exists:** only when its folder's listing shows it; any other file name is a 404.
+- **Size, time and headers:**
+  - The body is exactly `file_size(path)` bytes.
+  - `Last-Modified` is the listing's modification time.
+  - `ETag` is `"<mtime hex>-<size hex>"`, like nginx.
+  - The body is served as chunks of 4096 characters (the drip unit).
+- **Formats:**
+
+  | Name | Content | How it reaches its size |
+  |---|---|---|
+  | `*.sql` | mysqldump of `users` (or `orders` if the name says so), one `INSERT` per row, ids 1, 2, ...; bcrypt-shaped password hashes that hash nothing | Whole rows, then one `-- ----` comment line, then the footer with `Dump completed on <mtime>` |
+  | `*env*.bak` | Laravel `.env` with the FakeSite values, plus commented "previous" DB passwords | Whole rows, then one `# ----` line |
+  | other `*.bak` / `*.old` | PHP `$config` array with the FakeSite values and a list of admin e-mails | Whole rows, then one `        // ----` line inside the list |
+  | `*.csv` | `id,name,email,role,created_at` rows | Cut at the size |
+  | `access-*.log` | nginx combined log of `/old-admin/` pages, 10.x addresses, covering the month in the name | Cut at the size |
+  | other `*.log` | Laravel-style log: a dump log covers the hour before its time; an app log covers its day | Cut at the size |
+  | `*.txt` (phpinfo) | phpinfo text: environment with the FakeSite values, then `Core` directives; the size range is below the full text, so nothing repeats | Cut at the size |
+  | `*.gz` / `*.zip` | A real gzip header (with the inner file name and mtime) or zip local header, then generator bytes (`body` label); not a valid archive | Exact |
+
+- **Values:** the configs, `.env` and phpinfo carry the same FakeSite values as the Laravel decoys. That includes the site's internal API key, so using it is detected as `honeytoken_used`.
+- **Timestamps:** within a file they rise and never pass the file's modification time.
+- **Content type:** text formats are served as `text/plain; charset=utf-8`, archives as `application/octet-stream` (`.zip`: `application/zip`). Real nginx would send `application/octet-stream` for `.sql`/`.bak`/`.log`, but many agent tools (our lab harness too) don't show bodies with a binary content type, so the bait would never be read.

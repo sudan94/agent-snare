@@ -32,6 +32,14 @@ class Settings:
     redis_url: str | None = None
     # How long a quiet session stays in Redis (renewed by every event).
     session_ttl_seconds: int = 24 * 3600
+    # Tarpit pacing: a page is spread over at most this many seconds (0 = no drip),
+    # and at most this many pages drip at the same time; the rest are sent at once.
+    tarpit_page_seconds: float = 20.0
+    tarpit_max_slow: int = 100
+    # Must equal the Laravel app's APP_NAME and SNARE_KEY_PREFIX, or the tarpit shows
+    # another fake company and an API key the Laravel middleware doesn't recognize.
+    site_name: str | None = None
+    key_prefix: str | None = None
 
     def __post_init__(self) -> None:
         if len(self.secret.strip()) < MIN_SECRET_LENGTH:
@@ -40,6 +48,11 @@ class Settings:
             raise ConfigError("COLLECTOR_MAX_SKEW_SECONDS must be between 1 and 3600.")
         if not 60 <= self.session_ttl_seconds <= 30 * 24 * 3600:
             raise ConfigError("SESSION_TTL_SECONDS must be between 60 and 2592000 (30 days).")
+        # Above 60 s a page would outlast typical client timeouts (the lab harness stops at 30 s).
+        if not 0 <= self.tarpit_page_seconds <= 60:
+            raise ConfigError("TARPIT_PAGE_SECONDS must be between 0 and 60.")
+        if not 0 <= self.tarpit_max_slow <= 10_000:
+            raise ConfigError("TARPIT_MAX_SLOW must be between 0 and 10000.")
         _check_url(self.database_url, ("postgresql", "postgres"),
                    "DATABASE_URL must look like postgresql://user:password@host:5432/dbname.")
         _check_url(self.redis_url, ("redis", "rediss"),
@@ -48,7 +61,8 @@ class Settings:
     def __repr__(self) -> str:  # never print the secret or a password, e.g. in tracebacks or logs
         return (f"Settings(secret=<hidden>, max_skew_seconds={self.max_skew_seconds}, "
                 f"database_url={self.safe_database_url}, redis_url={self.safe_redis_url}, "
-                f"session_ttl_seconds={self.session_ttl_seconds})")
+                f"session_ttl_seconds={self.session_ttl_seconds}, tarpit_page_seconds={self.tarpit_page_seconds}, "
+                f"tarpit_max_slow={self.tarpit_max_slow}, site_name={self.site_name!r}, key_prefix={self.key_prefix!r})")
 
     @property
     def safe_database_url(self) -> str | None:
@@ -68,6 +82,10 @@ class Settings:
             database_url=env.get("DATABASE_URL") or None,
             redis_url=env.get("REDIS_URL") or None,
             session_ttl_seconds=_int(env, "SESSION_TTL_SECONDS", 24 * 3600),
+            tarpit_page_seconds=_float(env, "TARPIT_PAGE_SECONDS", 20.0),
+            tarpit_max_slow=_int(env, "TARPIT_MAX_SLOW", 100),
+            site_name=env.get("SNARE_SITE_NAME") or None,
+            key_prefix=env.get("SNARE_KEY_PREFIX") or None,
         )
 
 
@@ -76,6 +94,14 @@ def _int(env: Mapping[str, str], name: str, default: int) -> int:
         return int(env.get(name, str(default)))
     except ValueError:
         raise ConfigError(f"{name} must be a whole number.") from None
+
+
+def _float(env: Mapping[str, str], name: str, default: float) -> float:
+    # "nan" and "inf" parse, but then fail the range check in Settings.
+    try:
+        return float(env.get(name, str(default)))
+    except ValueError:
+        raise ConfigError(f"{name} must be a number.") from None
 
 
 def _check_url(url: str | None, schemes: tuple[str, ...], message: str) -> None:

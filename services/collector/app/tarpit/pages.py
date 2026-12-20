@@ -17,10 +17,11 @@ import html
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from app.content.generator import Generator
 from app.content.site import FIRST_NAMES, LAST_NAMES, FakeSite
+from app.tarpit.files import CHUNK, FileBodies
 
 PREFIXES = ("/backup/", "/old-admin/", "/api/v0/")
 MAX_PATH = 512
@@ -50,10 +51,11 @@ API_COLLECTIONS = ("users", "orders", "invoices", "exports")
 ORDER_STATUS = ("paid", "paid", "paid", "shipped", "refunded", "pending")
 ROLES = ("customer", "customer", "customer", "customer", "staff", "admin")
 
-# Size ranges in bytes per extension; the file body (Step 3b) has exactly this length.
+# Size ranges in bytes per extension; the file body (app/tarpit/files.py) has exactly this length.
+# .txt (phpinfo) stays below the length of its full text, so it never has to repeat itself.
 _SIZES = {
-    ".sql": (18_000, 240_000), ".gz": (40_000, 480_000), ".zip": (60_000, 480_000), ".bak": (900, 6_000),
-    ".old": (900, 6_000), ".log": (4_000, 90_000), ".csv": (3_000, 60_000), ".txt": (2_000, 30_000),
+    ".sql": (18_000, 240_000), ".gz": (40_000, 480_000), ".zip": (60_000, 480_000), ".bak": (1_200, 6_000),
+    ".old": (1_200, 6_000), ".log": (4_000, 90_000), ".csv": (3_000, 60_000), ".txt": (1_200, 1_900),
 }
 
 
@@ -65,15 +67,20 @@ class Page:
     items: tuple[str, ...] = ()
     tail: str = ""
     headers: dict[str, str] = field(default_factory=dict)
+    charset: str = "utf-8"   # "latin-1" for archives: their characters are the raw bytes
 
     def body(self) -> str:
         return self.head + "".join(self.items) + self.tail
+
+    def data(self) -> bytes:
+        return self.body().encode(self.charset)
 
 
 class Tarpit:
     def __init__(self, site: FakeSite) -> None:
         self._site = site
         self._g: Generator = site.generator
+        self._files = FileBodies(site)
 
     # --- entry point ------------------------------------------------------------------
 
@@ -87,7 +94,7 @@ class Tarpit:
             return self._api(path, query)
         if path.endswith("/"):
             return self._directory(path)
-        return self._not_found(path)   # files: Step 3b
+        return self._file(path)
 
     @staticmethod
     def valid_path(path: str) -> bool:
@@ -143,8 +150,21 @@ class Tarpit:
             files.add(template.format(d=day.isoformat(), c=day.strftime("%Y%m%d"), m=_month(day), s=self._site.slug()))
         return sorted(dirs), sorted(files)
 
+    def _file(self, path: str) -> Page:
+        """A file exists only if its folder's listing shows it; its body has the listed size and time."""
+        folder, name = path.rsplit("/", 1)
+        if name not in self.children(folder + "/")[1]:
+            return self._not_found(path)
+        size, mtime = self.file_size(path), self._mtime(path)
+        body, content_type = self._files.render(path, size, mtime)
+        chunks = tuple(body[i:i + CHUNK] for i in range(0, len(body), CHUNK))
+        headers = {"Last-Modified": mtime.strftime("%a, %d %b %Y %H:%M:%S GMT"),
+                   "ETag": f'"{int(mtime.replace(tzinfo=timezone.utc).timestamp()):x}-{size:x}"'}
+        charset = "latin-1" if content_type.startswith("application/") else "utf-8"
+        return Page(200, content_type, "", chunks, "", headers, charset)
+
     def file_size(self, path: str) -> int:
-        """The size a listing shows for a file; the body served for it (Step 3b) has exactly this length."""
+        """The size a listing shows for a file; the body served for it has exactly this length."""
         ext = "." + path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else ""
         low, high = _SIZES.get(ext, (1_000, 20_000))
         return self._g.int(path, "size", low, high)

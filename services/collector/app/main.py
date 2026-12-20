@@ -7,6 +7,7 @@ Started with an app factory, so importing this module needs no settings:
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -15,10 +16,15 @@ from fastapi import FastAPI
 from redis.asyncio import Redis
 
 from app.api import router
+from app.content.generator import Generator
+from app.content.site import FakeSite
 from app.sessions import SessionRecorder, SessionTracker
 from app.settings import ConfigError, Settings
 from app.store import EventStore
 from app.store_pg import PostgresEventStore
+from app.tarpit.pages import Tarpit
+from app.tarpit.serve import Sleep, TarpitServer
+from app.tarpit.serve import router as tarpit_router
 
 # A hung Redis must not hang the intake: every Redis call gives up after this.
 REDIS_TIMEOUT_SECONDS = 1.0
@@ -29,6 +35,7 @@ def create_app(
     store: EventStore | None = None,
     sessions: SessionRecorder | None = None,
     clock: Callable[[], float] = time.time,
+    sleep: Sleep = asyncio.sleep,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     # No silent fallback to memory: events and sessions would vanish on every restart.
@@ -69,6 +76,11 @@ def create_app(
     # Injected so tests can check the timestamp window without sleeping.
     app.state.clock = clock
     app.include_router(router)
+
+    # The tarpit (served to attackers through nginx). sleep is injected so tests don't wait.
+    site = FakeSite(Generator(settings.secret), settings.site_name, settings.key_prefix)
+    app.state.tarpit = TarpitServer(Tarpit(site), settings.tarpit_page_seconds, settings.tarpit_max_slow, sleep)
+    app.include_router(tarpit_router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

@@ -1112,3 +1112,58 @@
 
     "Detail keyed differently" survives, but it's equivalent: the same `_record()` builds both.
   - Credential-format scan clean.
+
+## 2026-12-20 · v0.5 · Step 3b: tarpit file bodies
+
+- New `services/collector/app/tarpit/files.py`: `FileBodies.render(path, size, mtime) → (body, content type)`. Formats: SQL dump, `.env` backup, PHP config backup, CSV export, nginx access log, Laravel-style log, phpinfo text, gzip/zip (real header + filler bytes).
+  - Every body is exactly the size its listing shows. Formats with comments fill the remainder with one comment line before the footer; CSV and logs are cut at the size.
+  - Config files, `.env` and phpinfo carry the FakeSite values, including the internal API key (honeytoken).
+- `pages.py`:
+  - A file URL exists only if its folder's listing shows it (otherwise 404).
+  - `Last-Modified` and `ETag` match the listing; the body comes in 4 KB chunks.
+  - `Page.charset` and `Page.data()` exist for the binary formats.
+  - `.bak`/`.old` sizes start at 1,200 (the `.env` head needs about 800); `.txt` is 1,200–1,900, so phpinfo never repeats a line.
+- Decision to confirm: text formats are served as `text/plain`, not nginx's `application/octet-stream`, because the lab harness (`http_tool.py:121`) hides bodies with a binary content type, so the agent would never read the bait.
+- Found while looking at real output:
+  - The PHP padding came after `];`.
+  - Log times were squeezed onto one timestamp at the end, because the row count was estimated from an average row length; it now uses the shortest row.
+  - The dump log repeated "Dumping table" hundreds of times; it now logs progress per chunk.
+- New `tests/test_tarpit_files.py` (28):
+  - exact size for every listed file of all 8 formats; same bytes for the same file;
+  - unlisted file → 404; headers agree with the listing; chunks rejoin to the body;
+  - text is ASCII; gzip/zip headers;
+  - SQL: complete, every row an `INSERT`, ids 1..n, bcrypt shape;
+  - at most one filler line; config values = site values;
+  - timestamps rise, never pass the file time and aren't squeezed; access logs stay inside their month;
+  - phpinfo never repeats; exact-size helpers for gaps 0–11;
+  - no hosts outside `.internal`, no instruction words, no file or network I/O.
+- Checks:
+  - 194 collector tests pass (25 skipped without Postgres/Redis/fixture).
+  - Mutation checks: 8 of 9 caught (pad one byte short, unlisted files served, squeezed times, PHP pad after the footer, bad bcrypt salt end, access log in the wrong month, `.txt` size too big, gzip without a name). "phpinfo repeats its list" survives because the `.txt` size cap makes repeating impossible; the cap itself is tested.
+  - Credential-format scan clean.
+- Open for Step 4: rendering a big file takes up to about 80 ms of CPU. In the async server, Step 4 must render it outside the event loop (a thread) or cache it, so one big file doesn't stall the other tarpit connections.
+
+## 2026-12-20 · v0.5 · Step 4: tarpit serving + drip
+
+- New `services/collector/app/tarpit/serve.py`:
+  - Routes `/backup…`, `/old-admin…` and `/api/v0…` for all methods; GET/HEAD are served, anything else gets nginx's 405 page (not FastAPI's JSON).
+  - `TarpitServer`: the head goes out at once, then one item per pause of `min(1 s, TARPIT_PAGE_SECONDS / items)`, then the tail. So a page ends within `TARPIT_PAGE_SECONDS` with its links intact.
+  - At most `TARPIT_MAX_SLOW` pages drip at once; the rest are sent whole.
+  - The slot is taken inside the response generator and freed in its `finally`, so a client that leaves before the first byte takes no slot, and a disconnect or cancel frees it.
+  - Pages are rendered in a worker thread (`asyncio.to_thread`), so a big file doesn't stall the other drips.
+  - HEAD, pages without items and errors are answered at once. Files get `Content-Length`; listings are chunked, like nginx autoindex.
+- `app/settings.py`: `TARPIT_PAGE_SECONDS` (default 20, 0–60, 0 = no drip), `TARPIT_MAX_SLOW` (default 100, 0–10000), `SNARE_SITE_NAME`, `SNARE_KEY_PREFIX`.
+- `app/main.py`: builds the Tarpit from the settings and mounts it; `sleep` is injectable for tests.
+- Finding: the collector needs the Laravel app's `APP_NAME` (as `SNARE_SITE_NAME`) and `SNARE_KEY_PREFIX`. Without them the tarpit shows another fake company, and a key from `/api/v0/keys` wouldn't be recognized by the Laravel middleware. Compose sets them in Step 8.
+- New `tests/test_tarpit_serve.py` (38):
+  - served bytes = page; listing pause count and length; big file ends at the page time with Content-Length and ETag; archives byte for byte;
+  - immediate answers (no items, 301, 404, `..`, `%2e%2e`); 0 s = no drip; 405 for other methods; HEAD has no body;
+  - `/v1/events` and `/health` still work; `/keys` uses site name and prefix;
+  - cap: a second client is not slowed; a disconnect, a cancel, or a generator that never started leaves no slot taken; head before the first pause;
+  - settings from env and bad values.
+- Checks:
+  - 232 collector tests pass (25 skipped).
+  - Live check against a real uvicorn server (page time 6 s): `/backup/` arrived in 22 pieces, the first after 0.04 s and the last after 6.07 s. `/health` answered in 5.7 ms during 50 parallel drips.
+  - Mutation checks: 8 of 8 caught (slot never freed, cap off by one, pause before head, no 1 s ceiling, HEAD drips, POST allowed, tail dropped, site name ignored).
+  - Credential-format scan clean.
+- Not tested automatically: that `to_thread` keeps the event loop free (the effect is a few ms of latency). The live check above covers the practical case.
