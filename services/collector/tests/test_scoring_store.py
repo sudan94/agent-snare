@@ -29,7 +29,7 @@ T0 = datetime(2026, 12, 20, 12, 0, 0, tzinfo=UTC)
 @pytest_asyncio.fixture
 async def pool():
     conn = await asyncpg.connect(DSN)
-    await conn.execute("DROP TABLE IF EXISTS snare_events, tarpit_requests, session_scores")
+    await conn.execute("DROP TABLE IF EXISTS snare_events, tarpit_requests, session_scores CASCADE")
     await apply_schema(conn)
     await conn.close()
     pool = await asyncpg.create_pool(DSN, min_size=1, max_size=10)

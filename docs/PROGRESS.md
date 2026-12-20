@@ -1345,3 +1345,11 @@
 - Added `tests/test_scoring_rescore.py` (6 tests, real Postgres). Collector suite: 398 passed. Mutation checks 6/6 caught after two test fixes (error line must be exactly the type; a test without `session_scores`).
 - Lab: collector rebuilt, `docker compose exec collector python -m app.scoring.rescore` → "rescored 7 session keys, 8 visits stored". v0.4 run visit 100 (17 events, ttfb 7 s, pace llm), v0.5 run visit 100 (14 events + 8 tarpit, ttfb 2 s). Check sessions 0-20.
 - Finding for v0.7 calibration: the v0.5 responsiveness probe (100 parallel tarpit connections) scored 20: `tarpit_time` and also `pace` = llm. Parallel clients spread over many distinct seconds look LLM-paced with the distinct-second rule. Rules unchanged for now (plan: v0.7 calibrates).
+
+## 2026-12-20 · v0.6 · Step 5: read-only access for Grafana
+
+- `services/collector/app/schema.sql`: views `dash_visits`, `dash_events` (without ip, user_agent, password_hmac, login), `dash_tarpit`, explicit column lists (a later column doesn't leak in).
+- `app/store_pg.py`: `ensure_reader(conn, password)` inside the locked schema transaction: create role `snare_reader` if missing; `ALTER ROLE ... LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION CONNECTION LIMIT 5 PASSWORD` built by Postgres `format('%L')` (no SQL string building with the secret in Python); `default_transaction_read_only = on`, `statement_timeout = 10s`; revoke all on tables/views, grant SELECT on the 3 views only. `apply_schema` / `connect` take `reader_password`.
+- `app/settings.py`: `SNARE_DB_READER_PASSWORD` (optional, min 16 chars, hidden in repr). `app/main.py` passes it on.
+- Tests: added `tests/test_reader_role.py` (16 tests: views readable, no personal data, base tables refused, writes and CREATE refused, password rotation, unset password leaves the role alone, a password with quotes, app wiring). Test resets now `DROP ... CASCADE` (views depend on tables); the e2e connect spy accepts kwargs. Collector suite: 414 passed. Mutation checks 8/8 caught.
+- Lab: collector rebuilt; views created on the existing database (dash_visits: 8 rows). No reader role yet (password comes with the Grafana step).

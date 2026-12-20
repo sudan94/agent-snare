@@ -78,3 +78,22 @@ CREATE TABLE IF NOT EXISTS session_scores (
     computed_at          timestamptz  NOT NULL DEFAULT now(),
     PRIMARY KEY (session_key, visit_start)
 );
+
+-- Read-only views for the dashboard (v0.6). Grafana's role (snare_reader) may read
+-- these and nothing else. A view reads with its owner's rights, so the reader needs
+-- no access to the tables behind it. Left out on purpose (GDPR data minimisation):
+-- ip, user_agent, password_hmac and login (what someone typed into the fake admin
+-- login, possibly a real person's name). Paths stay: they show the bait.
+CREATE OR REPLACE VIEW dash_visits AS
+    SELECT session_key, visit_start, visit_end, score, reasons, bait_kinds, events, pace, pace_median_s,
+           first_bait, time_to_first_bait_s, tarpit_requests, tarpit_ms, computed_at
+    FROM session_scores;
+
+CREATE OR REPLACE VIEW dash_events AS
+    SELECT event_id, type, decoy, method, path, status, session_key, canary, origin_session_key, detail,
+           created_at, received_at
+    FROM snare_events;
+
+CREATE OR REPLACE VIEW dash_tarpit AS
+    SELECT id, session_key, area, method, path, status, bytes_sent, dripped, finished, started_at, duration_ms
+    FROM tarpit_requests;

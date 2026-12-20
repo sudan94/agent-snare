@@ -38,7 +38,7 @@ EVENT = {
 
 async def reset() -> None:
     conn = await asyncpg.connect(DSN)
-    await conn.execute("DROP TABLE IF EXISTS snare_events")
+    await conn.execute("DROP TABLE IF EXISTS snare_events CASCADE")
     await conn.close()
     redis = Redis.from_url(REDIS)
     await redis.flushdb()
@@ -90,8 +90,8 @@ async def test_an_unreachable_redis_fails_startup_and_closes_postgres_again(monk
     opened: list[PostgresEventStore] = []
     connect = PostgresEventStore.connect
 
-    async def spy(dsn: str) -> PostgresEventStore:
-        opened.append(await connect(dsn))
+    async def spy(dsn: str, **kwargs) -> PostgresEventStore:
+        opened.append(await connect(dsn, **kwargs))
         return opened[-1]
 
     monkeypatch.setattr(PostgresEventStore, "connect", spy)

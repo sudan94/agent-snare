@@ -49,7 +49,7 @@ def event(**changes) -> Event:
 async def reset() -> None:
     conn = await asyncpg.connect(DSN)
     try:
-        await conn.execute("DROP TABLE IF EXISTS snare_events")
+        await conn.execute("DROP TABLE IF EXISTS snare_events CASCADE")
     finally:
         await conn.close()
 

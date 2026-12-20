@@ -47,6 +47,9 @@ class Settings:
     # ends a visit: a session key's activity is scored per visit, not forever.
     score_weights: Weights = field(default_factory=Weights)
     visit_gap_minutes: int = 30
+    # Password of the dashboard's read-only Postgres login (snare_reader). Unset: the
+    # role is not created or changed.
+    reader_password: str | None = None
 
     def __post_init__(self) -> None:
         if len(self.secret.strip()) < MIN_SECRET_LENGTH:
@@ -63,6 +66,8 @@ class Settings:
         for name in Weights.names():
             if not 0 <= getattr(self.score_weights, name) <= MAX_SCORE_WEIGHT:
                 raise ConfigError(f"{weight_env(name)} must be between 0 and {MAX_SCORE_WEIGHT}.")
+        if self.reader_password is not None and len(self.reader_password) < MIN_SECRET_LENGTH:
+            raise ConfigError(f"SNARE_DB_READER_PASSWORD must be at least {MIN_SECRET_LENGTH} characters long.")
         if not 1 <= self.visit_gap_minutes <= 24 * 60:
             raise ConfigError("SNARE_VISIT_GAP_MINUTES must be between 1 and 1440 (one day).")
         _check_url(self.database_url, ("postgresql", "postgres"),
@@ -75,7 +80,8 @@ class Settings:
                 f"database_url={self.safe_database_url}, redis_url={self.safe_redis_url}, "
                 f"session_ttl_seconds={self.session_ttl_seconds}, tarpit_page_seconds={self.tarpit_page_seconds}, "
                 f"tarpit_max_slow={self.tarpit_max_slow}, site_name={self.site_name!r}, key_prefix={self.key_prefix!r}, "
-                f"score_weights={self.score_weights}, visit_gap_minutes={self.visit_gap_minutes})")
+                f"score_weights={self.score_weights}, visit_gap_minutes={self.visit_gap_minutes}, "
+                f"reader_password={'<hidden>' if self.reader_password else None})")
 
     @property
     def safe_database_url(self) -> str | None:
@@ -102,6 +108,7 @@ class Settings:
             score_weights=Weights(**{name: _int(env, weight_env(name), getattr(Weights(), name))
                                      for name in Weights.names()}),
             visit_gap_minutes=_int(env, "SNARE_VISIT_GAP_MINUTES", 30),
+            reader_password=env.get("SNARE_DB_READER_PASSWORD") or None,
         )
 
 

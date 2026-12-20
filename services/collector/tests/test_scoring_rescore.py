@@ -27,7 +27,7 @@ T0 = datetime(2026, 12, 20, 12, 0, 0, tzinfo=UTC)
 async def seed() -> None:
     """A: 2 visits (decoys 3 h apart). B: one decoy. C: tarpit only. GONE: a stale score row, no data."""
     conn = await asyncpg.connect(DSN)
-    await conn.execute("DROP TABLE IF EXISTS snare_events, tarpit_requests, session_scores")
+    await conn.execute("DROP TABLE IF EXISTS snare_events, tarpit_requests, session_scores CASCADE")
     await apply_schema(conn)
     for key, decoy, hours in ((A, "env_file", 0), (A, "sql_dump", 3), (B, "env_file", 0)):
         await conn.execute(
@@ -114,7 +114,7 @@ def test_main_creates_the_score_table_on_an_older_database(capsys):
 
     async def drop() -> None:
         conn = await asyncpg.connect(DSN)
-        await conn.execute("DROP TABLE session_scores")   # as before v0.6
+        await conn.execute("DROP TABLE session_scores CASCADE")   # as before v0.6 (its view goes too)
         await conn.close()
     asyncio.run(drop())
     assert main(env()) == 0

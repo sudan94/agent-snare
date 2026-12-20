@@ -175,7 +175,7 @@ async def no_wait(_: float) -> None:
 
 async def reset() -> None:
     conn = await asyncpg.connect(DSN)
-    await conn.execute("DROP TABLE IF EXISTS snare_events, tarpit_requests, session_scores")
+    await conn.execute("DROP TABLE IF EXISTS snare_events, tarpit_requests, session_scores CASCADE")
     await conn.close()
     redis = Redis.from_url(REDIS)
     await redis.flushdb()

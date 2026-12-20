@@ -60,7 +60,7 @@ def create_app(
         async with AsyncExitStack() as stack:
             pool = tracker = None
             if store is None:
-                pg = await PostgresEventStore.connect(settings.database_url)
+                pg = await PostgresEventStore.connect(settings.database_url, reader_password=settings.reader_password)
                 stack.push_async_callback(pg.close)
                 app.state.store = pg
                 pool = pg.pool
