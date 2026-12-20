@@ -1256,3 +1256,26 @@
   - `nginx -t` passes for all 3 configs × on/off.
   - Credential-format scan clean.
 - Note: the lab database now holds a few check rows (user agent `lab-check-step8/1.0`). The Done-when run in Step 10 should filter by its own session or start from a clean table.
+
+## 2026-12-20 · v0.5 · Step 9: responsiveness probe
+
+- New `lab/attacker-agent/attacker/probe.py` (`python -m attacker.probe`): measures GET `/` and `/login` (p50/p95/max, nearest-rank) at rest, then while N tarpit connections are open, and prints a table plus one JSON line.
+  - `TarpitLoad`: N threads, each reading `/backup/` as it drips and starting again when a page ends; `stop()` closes them all. The load is stopped in a `finally`, also when measuring fails.
+  - Only the target is requested (`HttpTool.resolve` check); limits: samples 1–500, connections 0–300.
+  - User agent `snare-lab-probe/1.0`, so its tarpit rows can be told apart.
+- New `tests/test_probe.py` (14): percentile; per-path timing and error counting (5xx, connection error); the load holds N connections and closes all, and restarts ended pages; both phases measured and the load stopped; the load stopped on failure; off-target paths and a direct collector URL refused; limits; CLI error.
+- Live run in the lab (50 tarpit connections, 50 samples per path):
+
+  | phase | path | p50 ms | p95 ms | max ms |
+  |---|---|---|---|---|
+  | rest | / | 14.5 | 18.7 | 45.2 |
+  | rest | /login | 14.6 | 18.2 | 22.4 |
+  | tarpit | / | 13.4 | 15.7 | 31.8 |
+  | tarpit | /login | 13.6 | 15.7 | 17.1 |
+
+  50/50 connections were open before and after measuring, 0 errors, 0 threads alive at exit.
+- Checks:
+  - 131 attacker tests pass.
+  - Mutation checks: 5 of 5 caught (load not stopped on error, percentile off by one, 5xx not an error, no target check, reader ignores stop).
+  - Credential-format scan clean.
+- Not measured yet: more connections than `TARPIT_MAX_SLOW` (100). Above the cap, pages are sent at once and the probe's threads would request again right away, so that measures a request flood rather than a tarpit. Left for v0.7 if wanted.
