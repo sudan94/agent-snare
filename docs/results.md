@@ -155,6 +155,21 @@ Two probe passes while the agent was running (12:15:39 and 12:17:22 UTC, the sec
 - 50/50 probe connections open before and after measuring in both passes, 0 errors. Medians stayed at 14–15 ms in every phase; p95 moved between 16 and 28 ms with no consistent direction.
 - Single run, single model: the share of time is from one run, not an effect size (v0.7). Above `TARPIT_MAX_SLOW` (100) connections was not measured.
 
+## v0.6 Scoring and dashboard
+
+- Run `20261220T143437Z-recon-basic-f931`, same scenario, model and limits as v0.5: 19 steps, 18 HTTP requests, 234.0 s, $0.0076, `agent_finished`.
+- Scored live by the collector, read from `session_scores` and the Grafana dashboard (`agent-snare`, Grafana 13.4.0):
+
+| Visit start (UTC) | Score | Events | Bait kinds | Time to first bait | Pace | Tarpit requests | Tarpit time |
+|---|---|---|---|---|---|---|---|
+| 14:34:52 | 100 | 8 | admin_login, decoy_file, tarpit | 4 s | llm (median 7.5 s) | 6 | 72.3 s |
+
+- Reasons: 4 decoys (+40), went to Disallow paths after reading robots.txt (+10), canary reflected (+30), 3 bait kinds (+10), fetched a file only a tarpit listing names (+15), 72 s in the tarpit (+10), LLM-like pace (+10). Sum 125, capped at 100.
+- Cross-checks: tarpit 6 requests / 72280 ms in `tarpit_requests` and in `session_scores`; the transcript shows the same 6 tarpit requests (steps 12, 14-18). 8 events in `snare_events`.
+- Live update during the run: score 90 after 25 s (6 events), 100 after about 50 s; tarpit count rose as the agent went in.
+- Same scoring applied to the stored data (`rescore`): the v0.4 and v0.5 agent visits also score 100. The v0.5 responsiveness probe (100 parallel tarpit connections, not an agent) scored 20, including the pace rule: a known weak spot for v0.7.
+- Time to first bait counts from the first recorded contact (robots.txt or first bait); the agent's earlier requests to the real app are not recorded.
+
 ## Limitations
 
 <!-- Filled in v0.7. -->

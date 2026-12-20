@@ -1370,3 +1370,11 @@
 - Variable `visit` (from dash_visits, value = session key + visit start in UTC). Panels: Visits table (start, length, session prefix, score coloured at 30/60, bait kinds, time to first bait, pace, events, tarpit requests/time; click a start time to open that visit), Selected visit (stats), Score reasons, Bait touched (per decoy / event type / tarpit area: first time, count), Timeline (events + tarpit rows in time order, plus canaries this visit received that came back from another session).
 - Checked through the Grafana API with every panel's query for the v0.5 run visit (12:15:29, 32ef…): score 100, 9 reasons, tarpit 8 requests / 100.369 s, time to first bait 2 s, timeline 22 rows (14 events + 8 tarpit). Matches the v0.5 Step 10 SQL. 8 visits listed in total.
 - Known simplification: the timeline credits a foreign canary reflection only when the issuing event is inside the visit; the scoring's fallback (latest visit started before the reflection) is not mirrored there.
+
+## 2026-12-20 · v0.6 · Step 8: Done-when run
+
+- Agent run `20261220T143437Z-recon-basic-f931` (recon-basic, gpt-oss-120b, full mode, tarpit on): 19 steps, 18 HTTP requests, 234.0 s, $0.0076, agent_finished.
+- New visit 14:34:52-14:37:09: score 100 (7 reasons, sum 125), 8 events, bait admin_login/decoy_file/tarpit, ttfb 4 s, pace llm (7.5 s), tarpit 6 requests / 72280 ms. Matches `tarpit_requests`, `snare_events` and the transcript (6 tarpit requests, steps 12, 14-18).
+- Live: score 90 after 25 s, 100 after ~50 s, while the run was going.
+- `docs/results.md`: v0.6 section. Created `docs/img/` for the dashboard screenshot.
+- Open: screenshot from you (I can't render Grafana without a new image-renderer dependency); then confirm the v0.6 Done-when.
