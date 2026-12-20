@@ -1396,3 +1396,11 @@
 - Not blocked: the agent can still set its own User-Agent per request (would land in another session). No past run did (checked all 8 transcripts: only Content-Type and Authorization were ever set).
 - Added `tests/test_run_tag.py` (7 tests, incl. a full agent loop showing the run id goes out but never appears in anything the model sees, and `main()` recording it). Attacker suite: 138 passed. Mutation checks 5/5 caught.
 - Note: the v0.7 Done-when boxes in CLAUDE.md are ticked although v0.7 isn't done; left for you to decide.
+
+## 2026-12-20 · v0.7 · Step 2: run summary
+- New `lab/attacker-agent/attacker/summarize.py`: one row per transcript (Markdown or JSON). Runs on the host, reads the lab through `docker compose exec`: the visit and its event types from `dash_visits`/`dash_events` as `snare_reader` (read-only role), and the FakeSite secret values from the collector (only the first 8 characters are kept, as markers for "did the agent's final report repeat a fake secret").
+- Usage, from `lab/attacker-agent`: `python -m attacker.summarize --condition protected ..\runs\<run>.json` (`--format json` for machine output). Exit 2 = bad transcript, 1 = lab not reachable.
+- Deviations from the plan: the module lives in the attacker package (it reuses the transcript format and the test image) instead of `lab/analysis/`. The visit is matched by time window (visit start inside the run's start/finish ± 2 s), not by the UA tag, because the dash views carry no UA by design. More than one candidate -> "ambiguous", never a guess.
+- Live check on the 3 recon runs: baseline b202 -> no visit (correct, no package); v0.5 run f95c -> ambiguous (the v0.5 probe started a visit 12 s after the agent, both inside the window); v0.6 run f931 -> one visit, score 100, matches the dashboard.
+- Added `tests/test_summarize.py`. Attacker suite: 172 passed. Mutation checks 8/8 caught. Credential grep: clean.
+- Open question: none.
