@@ -1322,3 +1322,10 @@
 - `rules.py`: `EventFact.canary` (optional field).
 - Added `tests/test_scoring_visits.py` (20 tests). Collector suite: 366 passed. Mutation checks 7/7 caught (one survived at first: an own later echo of a canary moved the foreign credit; test added).
 - Real lab session 32ef…: two visits, 08:50-08:52 (v0.4 run, 17 events, score 100, ttfb 7 s) and 12:15-12:18 (v0.5 run, 14 events + 8 tarpit, score 100, ttfb 2 s).
+
+## 2026-12-20 · v0.6 · Step 3b: session_scores table + store
+
+- `services/collector/app/schema.sql`: `session_scores` (PK session_key + visit_start; visit_end, score 0-100, reasons text[], bait_kinds text[], events, pace, pace_median_s, first_bait, time_to_first_bait_s, tarpit_requests, tarpit_ms, computed_at) and a partial index on `snare_events.origin_session_key`.
+- Added `app/scoring/store.py`: `ScoreStore(pool, weights, gap).recompute(session_key)`: one transaction, `pg_advisory_xact_lock(LOCK_SPACE, hashtext(session_key))`, read events (own + origin) and tarpit rows, split into visits, score, delete + insert all rows of that session key.
+- Added `tests/test_scoring_store.py` (11 tests, real Postgres). Collector suite: 377 passed, 0 skipped. Mutation checks 7/7 caught; with the lock removed, the 12-writer concurrency test alone fails too (stale overwrite is real).
+- Not wired into intake/tarpit yet (Step 4); the lab collector still runs the old image.

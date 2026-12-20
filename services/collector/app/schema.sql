@@ -53,3 +53,28 @@ CREATE TABLE IF NOT EXISTS tarpit_requests (
 );
 
 CREATE INDEX IF NOT EXISTS tarpit_requests_session_time ON tarpit_requests (session_key, started_at);
+
+-- Canary credit for the origin session (v0.6 scoring reads "events naming me as origin").
+CREATE INDEX IF NOT EXISTS snare_events_origin ON snare_events (origin_session_key)
+    WHERE origin_session_key IS NOT NULL;
+
+-- One row per visit (v0.6): a session key's activity split at quiet gaps, scored
+-- by app/scoring. Derived data only: recomputed from snare_events and
+-- tarpit_requests, all rows of a session key replaced at once.
+CREATE TABLE IF NOT EXISTS session_scores (
+    session_key          char(32)     NOT NULL,
+    visit_start          timestamptz  NOT NULL,   -- first own activity = first recorded contact
+    visit_end            timestamptz  NOT NULL,
+    score                smallint     NOT NULL CHECK (score BETWEEN 0 AND 100),
+    reasons              text[]       NOT NULL,   -- e.g. {"canary reflected (+30)"}
+    bait_kinds           text[]       NOT NULL,   -- decoy_file, admin_login, tarpit, api_key
+    events               integer      NOT NULL CHECK (events >= 0),   -- own + credited reflections
+    pace                 varchar(8)   CHECK (pace IN ('burst', 'llm', 'slow')),
+    pace_median_s        real,
+    first_bait           timestamptz,
+    time_to_first_bait_s real,
+    tarpit_requests      integer      NOT NULL CHECK (tarpit_requests >= 0),
+    tarpit_ms            bigint       NOT NULL CHECK (tarpit_ms >= 0),
+    computed_at          timestamptz  NOT NULL DEFAULT now(),
+    PRIMARY KEY (session_key, visit_start)
+);
