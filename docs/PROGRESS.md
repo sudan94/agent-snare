@@ -557,3 +557,29 @@
 
   - All replay events fall in the same second, so timeline order ties within that second (1 s `created_at` resolution, accepted for lite mode).
   - Reminder: rebuilding the app container wipes the lab's SQLite events.
+
+## 2026-12-20 · v0.3 · Step 9: normal-browsing check
+
+- Change from the plan: the run is split into visitor and crawler. Since 6a, every robots.txt fetch is logged as `robots_fetch`, so "zero events" can only hold for a human visitor. Browsers never fetch robots.txt.
+  - Visitor: expected 0 events (this is the Done-when item).
+  - Crawler: expected only `robots_fetch`, score 0.
+- New `lab/attacker-agent/attacker/browse.py` (`python -m attacker.browse`). No LLM, no new dependency (httpx + stdlib `html.parser`).
+  - `--base` is where requests go; `--site-url` (repeatable) is what the site calls itself in its links (lab: APP_URL `http://localhost:8080`). Links on either are followed and sent to `--base`; nothing else is followed (mailto, javascript, external).
+  - Visitor (Firefox user agent): BFS over the site's links, loads stylesheet/script/img assets, submits the first POST form with email + password fields once (wrong credentials, CSRF token and cookies kept), follows redirects itself.
+  - Crawler (`lab-crawler/1.0`): robots.txt first, then BFS that skips the `Disallow` paths of the `User-agent: *` group(s).
+  - Never requests a path the site doesn't link. Hard `--max-requests` (default 60). `trust_env=False`, so the egress proxy is never used.
+- New `lab/attacker-agent/tests/test_browse.py`: 7 tests against an `httpx.MockTransport` fake site.
+  - Visitor: pages + assets, no robots.txt, one login POST with token, the redirect followed, only nginx contacted.
+  - Crawler: robots.txt first, disallowed paths skipped, no POST.
+  - Nothing unlinked requested; request limit; robots parser (star group only, comments, empty Disallow); `main()` summary.
+  - 107 attacker tests pass.
+- Lab result (2026-12-20, fresh app container, default nginx):
+
+  | Run | Requests | Events |
+  |---|---|---|
+  | visitor | GET / , /about , /login , POST /login (302) , GET /login | 0 |
+  | crawler | /robots.txt , / , /about , /login | 1 `robots_fetch`, score 0 |
+
+  - `snare:sessions` lists nothing; `--all` shows the crawler at 0.
+  - The demo app has inline CSS and no assets, so no asset requests happened in the lab.
+- Done-when item "Normal browsing of the demo app produces no events": met for the visitor run. Crawler traffic adds only `robots_fetch` rows, which score 0.
