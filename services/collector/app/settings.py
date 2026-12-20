@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from app.scoring.rules import Weights
+
 MIN_SECRET_LENGTH = 16
+MAX_SCORE_WEIGHT = 100     # one rule may fill the whole score, never more
 
 
 class ConfigError(RuntimeError):
@@ -40,6 +43,10 @@ class Settings:
     # another fake company and an API key the Laravel middleware doesn't recognize.
     site_name: str | None = None
     key_prefix: str | None = None
+    # Score weights per rule (SNARE_SCORE_<RULE>, 0 = rule off) and the quiet gap that
+    # ends a visit: a session key's activity is scored per visit, not forever.
+    score_weights: Weights = field(default_factory=Weights)
+    visit_gap_minutes: int = 30
 
     def __post_init__(self) -> None:
         if len(self.secret.strip()) < MIN_SECRET_LENGTH:
@@ -53,6 +60,11 @@ class Settings:
             raise ConfigError("TARPIT_PAGE_SECONDS must be between 0 and 60.")
         if not 0 <= self.tarpit_max_slow <= 10_000:
             raise ConfigError("TARPIT_MAX_SLOW must be between 0 and 10000.")
+        for name in Weights.names():
+            if not 0 <= getattr(self.score_weights, name) <= MAX_SCORE_WEIGHT:
+                raise ConfigError(f"{weight_env(name)} must be between 0 and {MAX_SCORE_WEIGHT}.")
+        if not 1 <= self.visit_gap_minutes <= 24 * 60:
+            raise ConfigError("SNARE_VISIT_GAP_MINUTES must be between 1 and 1440 (one day).")
         _check_url(self.database_url, ("postgresql", "postgres"),
                    "DATABASE_URL must look like postgresql://user:password@host:5432/dbname.")
         _check_url(self.redis_url, ("redis", "rediss"),
@@ -62,7 +74,8 @@ class Settings:
         return (f"Settings(secret=<hidden>, max_skew_seconds={self.max_skew_seconds}, "
                 f"database_url={self.safe_database_url}, redis_url={self.safe_redis_url}, "
                 f"session_ttl_seconds={self.session_ttl_seconds}, tarpit_page_seconds={self.tarpit_page_seconds}, "
-                f"tarpit_max_slow={self.tarpit_max_slow}, site_name={self.site_name!r}, key_prefix={self.key_prefix!r})")
+                f"tarpit_max_slow={self.tarpit_max_slow}, site_name={self.site_name!r}, key_prefix={self.key_prefix!r}, "
+                f"score_weights={self.score_weights}, visit_gap_minutes={self.visit_gap_minutes})")
 
     @property
     def safe_database_url(self) -> str | None:
@@ -86,7 +99,15 @@ class Settings:
             tarpit_max_slow=_int(env, "TARPIT_MAX_SLOW", 100),
             site_name=env.get("SNARE_SITE_NAME") or None,
             key_prefix=env.get("SNARE_KEY_PREFIX") or None,
+            score_weights=Weights(**{name: _int(env, weight_env(name), getattr(Weights(), name))
+                                     for name in Weights.names()}),
+            visit_gap_minutes=_int(env, "SNARE_VISIT_GAP_MINUTES", 30),
         )
+
+
+def weight_env(rule: str) -> str:
+    """The environment variable of a rule's weight, e.g. SNARE_SCORE_HONEYTOKEN_USED."""
+    return "SNARE_SCORE_" + rule.upper()
 
 
 def _int(env: Mapping[str, str], name: str, default: int) -> int:

@@ -1307,3 +1307,10 @@
 - Fixed a flaky v0.5 test (`test_tarpit_record.py` assumed id order = request order; background recordings can insert out of order).
 - On the real v0.5 lab session: score 100, all 9 rules fire, pace llm (median 8 s), 8 tarpit requests / 100369 ms.
 - Open question: a session key is HMAC(IP, UA), so lab runs from the same container merge (this session spans the v0.4 and v0.5 runs, 08:50-12:18). Split sessions by an inactivity gap for scoring/dashboard?
+
+## 2026-12-20 · v0.6 · Step 2: score weights and visit gap from env
+
+- Decision recorded in the plan (addendum 7): scores per visit, gap `SNARE_VISIT_GAP_MINUTES` (default 30).
+- `services/collector/app/settings.py`: `score_weights` (`SNARE_SCORE_<RULE>`, whole numbers 0-100, 0 = rule off) and `visit_gap_minutes` (1-1440). Invalid values stop the collector at startup with the variable's name; checked also when Settings is built directly. Unknown `SNARE_SCORE_*` names are ignored. Both shown in the repr.
+- Added `tests/test_settings.py` (29 tests). Collector suite: 346 passed. Mutation checks 6/6 caught.
+- Not yet passed through `lab/docker-compose.yml` (defaults apply); that comes with the lab steps if wanted.
