@@ -631,3 +631,21 @@
   - Mutation checks: label left out of the message → 2 failures; slashes escaped → 2 failures.
   - Credential-format scan clean.
 - Note: the Windows console shows ü as "�"; it was only the display. A first patch of the reference script with sed also broke vector B (greedy match), so it was rewritten cleanly, and B's signature equals the first, untouched run.
+
+## 2026-12-20 · v0.4 · Step 2: collector skeleton
+
+- New `services/collector/`:
+  - `pyproject.toml`: fastapi 0.168.3, pydantic 2.14.4, uvicorn 0.58.0; test extra pytest 9.2.0, httpx 0.29.0. asyncpg and redis are added in Steps 4/5.
+  - `app/settings.py`: a frozen dataclass read from env (no pydantic-settings, it isn't approved).
+    - `SNARE_SECRET` is required, at least 16 characters after trimming.
+    - `COLLECTOR_MAX_SKEW_SECONDS` defaults to 300, must be 1–3600.
+    - `ConfigError` messages and `repr()` never contain the secret.
+  - `app/main.py`: app factory `create_app(settings=None)`; `GET /health` → `{"status":"ok"}` (liveness only). `/docs`, `/redoc`, `/openapi.json` are switched off (internal sidecar, less surface).
+  - `Dockerfile`: `python:3.14.11-slim`, non-root user `collector`, `uvicorn --factory app.main:create_app` on port 8000.
+  - `tests/test_health.py`: 13 tests (health; no docs ×3; env parsing; missing/blank/short secret ×3; bad skew ×4; secret never in repr/errors).
+- Checks:
+  - 13 tests pass in the image.
+  - Container without `SNARE_SECRET` exits with the ConfigError; with it, `/health` returns ok and runs as `collector`.
+  - `__pycache__` and `*.egg-info` already gitignored.
+- Warning seen: Starlette's TestClient says testing via `httpx` is deprecated in favour of `httpx2`. It still works; not switching (that would be a new dependency).
+- Note for Step 6: the lab app's `SNARE_SECRET` is generated inside the image by `snare:install`. The collector needs the same secret, so Step 6 must pass one secret from `lab/.env` to both.
