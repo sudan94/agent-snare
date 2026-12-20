@@ -73,12 +73,14 @@ async def test_tarpit_requests_land_in_postgres_and_in_the_same_redis_session_as
     # The lifespan has ended: its drain waited for the recordings before closing the pool.
 
     conn = await asyncpg.connect(DSN)
-    rows = await conn.fetch("SELECT * FROM tarpit_requests ORDER BY id")
+    rows = await conn.fetch("SELECT * FROM tarpit_requests")
     await conn.close()
-    assert [(r["area"], r["path"], r["status"]) for r in rows] == [
-        ("/backup/", "/backup/", 200), ("/api/v0/", "/api/v0/users", 200), ("/old-admin/", "/old-admin/nope.txt", 404)]
+    # Each visit is recorded by its own background task, so insert order (and id) is not request order.
+    assert sorted((r["area"], r["path"], r["status"]) for r in rows) == [
+        ("/api/v0/", "/api/v0/users", 200), ("/backup/", "/backup/", 200), ("/old-admin/", "/old-admin/nope.txt", 404)]
     assert {r["session_key"] for r in rows} == {SESSION}
-    assert rows[0]["bytes_sent"] == len(listing.content) and rows[0]["dripped"] and rows[0]["finished"]
+    backup = next(r for r in rows if r["path"] == "/backup/")
+    assert backup["bytes_sent"] == len(listing.content) and backup["dripped"] and backup["finished"]
 
     redis = Redis.from_url(REDIS)
     state = await SessionTracker(redis).get(SESSION)

@@ -1287,3 +1287,23 @@
 - Probe run twice during the agent run (50 extra tarpit connections each): medians 14-15 ms in all phases, p95 16-28 ms, 0 errors. Numbers in docs/results.md.
 - Redis event counters for this session key include earlier runs/checks with the same IP+UA, so only the tarpit counters were compared.
 - Open: you confirm the v0.5 Done-when list (boxes in CLAUDE.md not ticked by me).
+
+## 2026-12-20 · v0.5 done · v0.6 plan drafted
+
+- You confirmed the v0.5 Done-when list ("go"); both boxes ticked in CLAUDE.md.
+- Wrote `docs/plans/v0.6.md` (scoring rules, 8 steps, 6 questions). No code yet; waiting for approval.
+- Grafana exact tag still to be checked (the web search showed only 13.x nightlies); it gets pinned in Step 6.
+
+## 2026-12-20 · v0.6 · plan approved
+
+- `docs/plans/v0.6.md` approved ("1 yes … 6 yes"); decisions recorded at the end of the plan. Next: Step 1 (pure score function).
+
+## 2026-12-20 · v0.6 · Step 1: score function (pure)
+
+- Added `services/collector/app/scoring/rules.py`: `score(session_key, events, tarpit, weights) -> Score` with the 9 rules from the plan, reasons, cap 100, bait kinds, pace label (burst/llm/slow), time to first bait, tarpit totals. `EventFact` / `TarpitFact` hold only the fields scoring needs. No I/O.
+- Deviation from the plan: `tarpit_depth` fires only on a 200 *file* under /backup/ or /old-admin/. Any folder name gives a listing and /api/v0/ names are guessable, so only listed files prove the listing was read.
+- Timestamps compared on whole seconds (events have no sub-seconds); pace uses distinct seconds so one request's several events are not 0 s gaps.
+- Added `tests/test_scoring_rules.py` (46 tests). Collector suite: 317 passed. Mutation checks 8/8 caught.
+- Fixed a flaky v0.5 test (`test_tarpit_record.py` assumed id order = request order; background recordings can insert out of order).
+- On the real v0.5 lab session: score 100, all 9 rules fire, pace llm (median 8 s), 8 tarpit requests / 100369 ms.
+- Open question: a session key is HMAC(IP, UA), so lab runs from the same container merge (this session spans the v0.4 and v0.5 runs, 08:50-12:18). Split sessions by an inactivity gap for scoring/dashboard?

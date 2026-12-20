@@ -173,8 +173,8 @@ Scope:
 - A shared test that Laravel and Python produce identical decoy content for the same path
 
 Done when:
-- [ ] An agent run in the lab spends measurable time and requests inside the tarpit (we record the actual numbers)
-- [ ] The real app stays responsive during a tarpit run
+- [x] An agent run in the lab spends measurable time and requests inside the tarpit (we record the actual numbers)
+- [x] The real app stays responsive during a tarpit run
 
 ### v0.6 Scoring and dashboard
 **Goal:** see what happened at a glance.
