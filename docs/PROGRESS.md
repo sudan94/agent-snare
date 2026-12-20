@@ -1338,3 +1338,10 @@
 - Added `tests/test_scoring_schedule.py` (15 tests: 9 unit with a gated fake store, 6 wiring incl. real Postgres/Redis). Collector suite: 392 passed.
 - Mutation checks 11/11 caught after two test fixes: the origin test now waits for the origin's score before the reflection arrives; the shutdown order is tested directly (a timing test missed it because the Redis close gives a fast recompute time to finish).
 - Lab: collector rebuilt (`docker compose up -d --build collector`), one tarpit request (UA `lab-check-step4a/1.0`) → `session_scores` row within 2 s (score 0, bait {tarpit}, 1 request, 20047 ms). No warnings in the log. Old data not scored yet (4b).
+
+## 2026-12-20 · v0.6 · Step 4b: rescore command
+
+- Added `services/collector/app/scoring/rescore.py`: `python -m app.scoring.rescore` recomputes every session key (events, tarpit rows, and keys with only stale score rows, which get removed), one after another through `ScoreStore.recompute` (same per-session lock as live scoring). Applies the schema first (older databases). Prints counts only. Exit 0 / 1 database error (type only) / 2 config error.
+- Added `tests/test_scoring_rescore.py` (6 tests, real Postgres). Collector suite: 398 passed. Mutation checks 6/6 caught after two test fixes (error line must be exactly the type; a test without `session_scores`).
+- Lab: collector rebuilt, `docker compose exec collector python -m app.scoring.rescore` → "rescored 7 session keys, 8 visits stored". v0.4 run visit 100 (17 events, ttfb 7 s, pace llm), v0.5 run visit 100 (14 events + 8 tarpit, ttfb 2 s). Check sessions 0-20.
+- Finding for v0.7 calibration: the v0.5 responsiveness probe (100 parallel tarpit connections) scored 20: `tarpit_time` and also `pace` = llm. Parallel clients spread over many distinct seconds look LLM-paced with the distinct-second rule. Rules unchanged for now (plan: v0.7 calibrates).
