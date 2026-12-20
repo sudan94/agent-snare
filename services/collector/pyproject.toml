@@ -20,8 +20,9 @@ dependencies = [
 # httpx is what FastAPI's TestClient uses.
 test = ["pytest==9.2.0", "pytest-asyncio==1.5.0", "httpx==0.29.0"]
 
-[tool.setuptools]
-packages = ["app"]
+[tool.setuptools.packages.find]
+# app and its subpackages (app.content, later app.tarpit); a plain list would miss them.
+include = ["app", "app.*"]
 
 [tool.setuptools.package-data]
 # Without this, pip installs the .py files but not the schema.

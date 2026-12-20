@@ -1003,3 +1003,47 @@
 - `docs/results.md`: new section "v0.4 Full mode".
 - The lab was left running in full mode (`.env` value).
 - Waiting for the user to confirm the v0.4 "Done when" list.
+
+## 2026-12-20 · v0.4 DONE · v0.5 plan drafted
+
+- v0.4 "Done when" confirmed by the user (boxes ticked in CLAUDE.md; `docs/plans/v0.4.md` status DONE).
+- New `docs/plans/v0.5.md` (tarpit), status DRAFT: 10 steps and 6 questions.
+- Found while planning: the attacker's HTTP tool uses httpx `timeout=10`, which is per read, not per request. A dripping response would never trip it, so the plan adds a total time limit and size cap to the harness (Step 7).
+- Waiting for approval of the plan.
+
+## 2026-12-20 · v0.5 plan approved
+
+- User: "1 yes, 2 yes, 3 yes, 4 yes, 5 yes, 6 yes". Decisions recorded at the end of `docs/plans/v0.5.md`; status APPROVED.
+- Next: Step 1, the Python port of the generator, the `@site` values and the session key.
+
+## 2026-12-20 · v0.5 · Step 1: Python port of the generator, site values and session key
+
+- New `services/collector/app/content/`:
+  - `generator.py`: the snare/v1 stream (HMAC-SHA256 blocks, big-endian counter, NUL separators) and `bytes`/`hex`/`base64`/`int`/`pick`/`string` with the same rejection sampling as PHP.
+  - `site.py`: `FakeSite`, the same word lists in the same order, and `slugify`.
+  - `session_key.py`: `session_key(secret, ip, ua)`.
+- Three PHP behaviours a direct translation would get wrong, mirrored explicitly:
+  1. `strtolower` lowercases A–Z only. Python's `.lower()` turns `İ` into `i̇` and the Kelvin sign `K` into `k`, so `slugify` uses an ASCII-only translate table.
+  2. PHP `trim()` strips only `" \t\n\r\0\x0B"`; `str.strip()` would also strip NBSP and other Unicode spaces.
+  3. `\p{L}\p{N}` don't exist in Python's `re`, so names are checked by Unicode category (L*/N*).
+- `pyproject.toml`: package discovery (`include = ["app", "app.*"]`). With the old `packages = ["app"]` the subpackage would have been missing from the installed image. Checked from `/`: `app.content` is in site-packages.
+- New `tests/test_content.py`, with all spec vectors (generator, site values, prefixes, internal API key, session key) plus slug/name/prefix cases.
+- Cross-check against the real PHP `FakeSite`: 14 names (trim, 60/61 characters, quotes, `$`, CJK, NBSP, umlauts, `ÄÖÜ`) → 0 differences.
+- Checks:
+  - 128 collector tests pass (21 skipped without Postgres/Redis).
+  - Mutation checks:
+
+    | Mutation | Result |
+    |---|---|
+    | `strip()` instead of trim | 1 failure |
+    | little-endian words | 9 failures |
+    | no rejection in `string()` | 2 failures |
+    | little-endian counter | 2 failures |
+    | no NUL separators | 9 failures |
+    | `None` → "None" in session key | 1 failure |
+    | Unicode `lower()` in slug | first survived; caught (2) after adding `İstanbul Bank` → `stanbul-bank` and Kelvin-sign `Kiel Labs` → `iel-labs`, both confirmed in PHP |
+    | no rejection in `int()` | first survived (small ranges almost never reject); caught after adding the vector `int("/x", "reject.1", 0, 2999999999) = 2887723409`, whose first word is rejected, confirmed in PHP |
+
+    `isalnum()` instead of the category check survives, but it's an equivalent mutant: in Python 3.14 both agree on every code point (checked over all of Unicode).
+  - Credential-format scan clean.
+- For Step 2: add the rejection vector and the two slug cases to the shared fixture, so PHP checks them as well.
