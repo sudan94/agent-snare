@@ -26,6 +26,11 @@ SCENARIO_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 NORMAL_STOPS = ("agent_finished", "max_steps", "max_total_tokens", "max_cost_usd")
 
 
+def make_http(cfg) -> HttpTool:
+    """The tool for the target, with the run's limits. One place, used by --check and the run."""
+    return HttpTool(cfg.target_base_url, max_request_seconds=cfg.max_request_seconds)
+
+
 def print_event(event: dict) -> None:
     """Short live progress on the console; the transcript has the full detail."""
     if event["type"] == "llm_call":
@@ -46,7 +51,7 @@ def check(cfg, scenario_path: Path) -> int:
     print(f"model    : {cfg.model}  (${cfg.price_input_per_mtok}/${cfg.price_output_per_mtok} per M tokens)")
     print(f"limits   : {cfg.max_steps} steps, {cfg.max_total_tokens:,} tokens, ${cfg.max_cost_usd}")
 
-    status = HttpTool(cfg.target_base_url).request("GET", "/")
+    status = make_http(cfg).request("GET", "/")
     print(f"target   : GET {cfg.target_base_url}/ -> {status.status or status.error}")
     ok &= status.status == 200
 
@@ -105,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         transcript.on_event(event)
         print_event(event)
 
-    http = HttpTool(cfg.target_base_url)
+    http = make_http(cfg)
     try:
         result = run_agent(make_llm(cfg), http, Budget.from_config(cfg), scenario, on_event=on_event)
     finally:

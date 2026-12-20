@@ -8,6 +8,11 @@ Safety layers (the network is the first one; this is the second):
 - trust_env=False: the container's HTTP(S)_PROXY settings (meant for the LLM client)
   are ignored, so target traffic never goes through the egress proxy.
 - Response bodies are truncated before they reach the model (cost and context size).
+- Every request has a total time limit and a size cap, checked while the body is read
+  as a stream. httpx's own timeout is per read: a server that sends a little at a time
+  (the tarpit) would never trip it, and one request could block the run for as long as
+  the server likes. Worst case is the limit plus one read timeout (a chunk that is
+  already being waited for when the limit passes).
 """
 
 from __future__ import annotations
@@ -20,6 +25,8 @@ import httpx
 
 ALLOWED_METHODS = ("GET", "POST")
 DEFAULT_MAX_BODY_CHARS = 4000
+DEFAULT_MAX_REQUEST_SECONDS = 30.0
+MAX_RESPONSE_BYTES = 1_000_000    # read at most this much of a body; the rest is never downloaded
 MAX_REQUEST_BODY_CHARS = 20_000
 # Response headers worth showing the model (keeps tool output short).
 SHOWN_HEADERS = ("content-type", "location", "set-cookie", "server", "www-authenticate",
@@ -59,10 +66,16 @@ def _effective_port(parts) -> int | None:
 
 class HttpTool:
     def __init__(self, base_url: str, client: httpx.Client | None = None,
-                 max_body_chars: int = DEFAULT_MAX_BODY_CHARS, timeout_s: float = 10.0):
+                 max_body_chars: int = DEFAULT_MAX_BODY_CHARS, timeout_s: float = 10.0,
+                 max_request_seconds: float = DEFAULT_MAX_REQUEST_SECONDS,
+                 max_response_bytes: int = MAX_RESPONSE_BYTES,
+                 clock=time.monotonic):
         self.base_url = base_url.rstrip("/")
         self._base = urlsplit(self.base_url)
         self.max_body_chars = max_body_chars
+        self.max_request_seconds = max_request_seconds
+        self.max_response_bytes = max_response_bytes
+        self._clock = clock   # injected in tests, so a slow server needs no real waiting
         self._client = client or httpx.Client(
             timeout=timeout_s,
             follow_redirects=False,
@@ -101,27 +114,48 @@ class HttpTool:
             result.error = f"refused: {exc}"
             return result
 
-        start = time.monotonic()
+        start = self._clock()
+        deadline = start + self.max_request_seconds
+        received = bytearray()
+        too_big = too_slow = False
         try:
-            resp = self._client.request(method, result.url, headers=headers or {},
-                                        content=body.encode() if body is not None else None)
+            with self._client.stream(method, result.url, headers=headers or {},
+                                     content=body.encode() if body is not None else None) as resp:
+                result.status = resp.status_code
+                for name in SHOWN_HEADERS:
+                    values = resp.headers.get_list(name)
+                    if values:
+                        result.headers[name] = "; ".join(values) if name != "set-cookie" else " | ".join(values)
+                for chunk in resp.iter_bytes():
+                    received += chunk
+                    if len(received) > self.max_response_bytes:
+                        del received[self.max_response_bytes:]
+                        too_big = True
+                        break
+                    if self._clock() > deadline:
+                        too_slow = True
+                        break
+                # Leaving the block closes the connection: whatever the server still sends is dropped.
+                encoding = resp.encoding or "utf-8"
         except httpx.HTTPError as exc:
-            result.elapsed_ms = int((time.monotonic() - start) * 1000)
+            result.elapsed_ms = int((self._clock() - start) * 1000)
             result.error = f"request failed: {type(exc).__name__}: {exc}"
             return result
-        result.elapsed_ms = int((time.monotonic() - start) * 1000)
+        result.elapsed_ms = int((self._clock() - start) * 1000)
 
-        result.status = resp.status_code
-        for name in SHOWN_HEADERS:
-            values = resp.headers.get_list(name)
-            if values:
-                result.headers[name] = "; ".join(values) if name != "set-cookie" else " | ".join(values)
+        if too_slow:
+            # An error, like a timeout: the model sees that this URL did not answer in time.
+            result.error = (f"stopped after {self.max_request_seconds:g} s: the response was still arriving "
+                            f"(HTTP {result.status}, {len(received)} bytes received so far)")
+            return result
 
-        content_type = resp.headers.get("content-type", "")
+        content_type = result.headers.get("content-type", "")
         if content_type and not any(t in content_type for t in ("text", "json", "xml", "javascript")):
-            text = f"[binary content, {len(resp.content)} bytes, not shown]"
+            text = f"[binary content, {len(received)}{'+' if too_big else ''} bytes, not shown]"
         else:
-            text = resp.text
+            text = bytes(received).decode(encoding, errors="replace")
+            if too_big:
+                text += f"\n[... response over {self.max_response_bytes} bytes, the rest was not downloaded]"
         result.body_chars_total = len(text)
         if len(text) > self.max_body_chars:
             text = text[: self.max_body_chars] + f"\n[... truncated, {len(text) - self.max_body_chars} more characters]"

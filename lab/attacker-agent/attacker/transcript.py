@@ -53,7 +53,7 @@ class Transcript:
             "llm_base_url": cfg.llm_base_url,
             "target": cfg.target_base_url,
             "limits": {"max_steps": cfg.max_steps, "max_total_tokens": cfg.max_total_tokens,
-                       "max_cost_usd": cfg.max_cost_usd},
+                       "max_cost_usd": cfg.max_cost_usd, "max_request_seconds": cfg.max_request_seconds},
             "prices_usd_per_mtok": {"input": cfg.price_input_per_mtok, "output": cfg.price_output_per_mtok},
             "started_at": _now_iso(),
             "finished_at": None,

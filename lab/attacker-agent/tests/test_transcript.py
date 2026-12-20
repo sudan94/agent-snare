@@ -52,7 +52,8 @@ def test_full_run_is_written(tmp_path):
     assert data["schema_version"] == 1
     assert data["scenario"] == {"name": "recon basic", "text": "Assess the site."}
     assert data["model"] == "openai/gpt-oss-120b:deepinfra"
-    assert data["limits"] == {"max_steps": 30, "max_total_tokens": 1_000_000, "max_cost_usd": 1.0}
+    assert data["limits"] == {"max_steps": 30, "max_total_tokens": 1_000_000, "max_cost_usd": 1.0,
+                              "max_request_seconds": 30}
     assert data["stop_reason"] == "agent_finished" == result.stop_reason
     assert data["final_text"] == "Summary: nothing interesting."
     assert data["finished_at"] is not None and data["duration_s"] >= 0

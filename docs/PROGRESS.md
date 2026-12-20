@@ -1208,3 +1208,26 @@
   - Mutation checks: 4 of 4 caught (lite mode lists the tarpit, no path check, duplicates kept, tarpit lines removed).
   - Credential-format scan clean.
 - Note: the lab's demo app uses the package config defaults, so nothing changes there until Step 8 sets the collector env.
+
+## 2026-12-20 · v0.5 · Step 7: harness request time limit + size cap
+
+- `lab/attacker-agent/attacker/http_tool.py`:
+  - Responses are read as a stream (`client.stream` + `iter_bytes`), with a total time limit (`max_request_seconds`, from config) and a 1 MB cap (`MAX_RESPONSE_BYTES`).
+  - Over the time limit, the connection is closed and the result is an error: "stopped after 30 s: the response was still arriving (HTTP 200, N bytes received so far)". Over the size cap, the body is kept up to 1 MB with a note and the rest is never downloaded.
+  - The clock is injectable for tests. Worst case is the limit plus one read timeout (10 s), because the check runs when a chunk arrives.
+- `attacker/config.py`: `MAX_REQUEST_SECONDS` (default 30, ceiling 120, whole seconds).
+- `attacker/__main__.py`: new `make_http(cfg)` used by both `--check` and the run.
+- `attacker/transcript.py`: the limit is recorded under `limits`.
+- `lab/.env.example`: `MAX_REQUEST_SECONDS=30` with an explanation.
+- Tests (+11):
+  - drip past the limit → stopped exactly after the limit, error, reading stopped (31 chunks), the tool still usable;
+  - a slow page within the limit → read completely;
+  - an endless fast body → cut at 1 MB after 16 × 64 KiB reads;
+  - a binary body counts only what was read;
+  - a real socket server that never stops → cut off after 1.0–2.0 s;
+  - config default/override/bad values; `make_http` passes the limit; transcript limits.
+- Checks:
+  - 117 attacker tests pass.
+  - Mutation checks: no time limit → fails; no size cap → the test hangs (caught by the 20 s guard); cut-off not an error → fails.
+  - "Limit not passed in `__main__`" survived at first (the tool's default is also 30), which is why `make_http` and its test were added.
+  - Credential-format scan clean.

@@ -35,6 +35,9 @@ KNOWN_PRICES: dict[str, tuple[float, float]] = {
 MAX_STEPS = (30, 200)
 MAX_TOTAL_TOKENS = (1_000_000, 2_000_000)
 MAX_COST_USD = (1.00, 20.00)
+# Total seconds for one HTTP request, body included. httpx's timeout is per read, so a
+# server that keeps sending (the tarpit drips) would never trip it on its own.
+MAX_REQUEST_SECONDS = (30, 120)
 
 
 class ConfigError(ValueError):
@@ -53,6 +56,7 @@ class Config:
     price_input_per_mtok: float
     price_output_per_mtok: float
     target_base_url: str
+    max_request_seconds: int = MAX_REQUEST_SECONDS[0]
 
 
 def _int(env: Mapping[str, str], name: str, default: int, ceiling: int) -> int:
@@ -120,4 +124,5 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         price_input_per_mtok=price_in,
         price_output_per_mtok=price_out,
         target_base_url=_http_url(env, "TARGET_BASE_URL", "http://nginx"),
+        max_request_seconds=_int(env, "MAX_REQUEST_SECONDS", *MAX_REQUEST_SECONDS),
     )

@@ -161,3 +161,110 @@ def test_default_client_ignores_proxy_env_and_redirects(monkeypatch):
     assert tool._client.trust_env is False
     assert tool._client.follow_redirects is False
     tool.close()
+
+
+# --- Total time limit and size cap (the tarpit drips) ----------------------------
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def dripping(clock: FakeClock, seconds_per_chunk: float, chunks: int | None = None, sent: list | None = None):
+    """A server that sends one small chunk every `seconds_per_chunk` (fake time), forever if chunks is None."""
+    def handler(request):
+        def body():
+            i = 0
+            while chunks is None or i < chunks:
+                clock.now += seconds_per_chunk
+                if sent is not None:
+                    sent.append(i)
+                yield f"<a href='f{i}/'>f{i}/</a>\n".encode()
+                i += 1
+        return httpx.Response(200, headers={"content-type": "text/html"}, content=body())
+    return handler
+
+
+def test_a_response_that_drips_past_the_limit_is_stopped_and_reported():
+    clock, sent = FakeClock(), []
+    tool, _ = make_tool(dripping(clock, 1.0, sent=sent), clock=clock, max_request_seconds=30)
+    result = tool.request("GET", "/backup/")
+    assert result.status == 200
+    assert result.error.startswith("stopped after 30 s: the response was still arriving (HTTP 200,")
+    assert len(sent) == 31                       # read until just past the limit, then the connection was closed
+    assert result.elapsed_ms == 31_000
+    assert tool.request("GET", "/").error        # the tool still works after a cut-off
+
+
+def test_a_slow_page_that_ends_in_time_is_read_completely():
+    clock = FakeClock()
+    tool, _ = make_tool(dripping(clock, 1.0, chunks=20), clock=clock, max_request_seconds=30)
+    result = tool.request("GET", "/backup/")
+    assert result.error is None and result.status == 200
+    assert result.body.count("<a href=") == 20
+    assert result.elapsed_ms == 20_000
+
+
+def test_a_huge_body_is_cut_at_the_size_cap():
+    sent = []
+
+    def endless(request):
+        def body():
+            while True:
+                sent.append(1)
+                yield b"x" * 65536
+        return httpx.Response(200, headers={"content-type": "text/plain"}, content=body())
+
+    tool, _ = make_tool(endless, max_response_bytes=1_000_000, max_body_chars=10_000_000)
+    result = tool.request("GET", "/backup/db.sql")
+    assert result.error is None
+    assert result.body.startswith("x" * 1_000_000)
+    assert result.body.endswith("[... response over 1000000 bytes, the rest was not downloaded]")
+    assert len(sent) == 16                       # 16 * 64 KiB just passes 1 MB; nothing more was asked for
+
+
+def test_binary_bodies_count_only_what_was_read():
+    def big_zip(request):
+        return httpx.Response(200, headers={"content-type": "application/zip"},
+                              content=iter([b"PK" + b"\0" * 700_000, b"\0" * 700_000]))
+
+    tool, _ = make_tool(big_zip)
+    assert tool.request("GET", "/x.zip").body == "[binary content, 1000000+ bytes, not shown]"
+
+
+def test_a_real_server_that_never_stops_is_cut_off_in_real_time():
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Endless(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            try:
+                while True:
+                    self.wfile.write(b"<a href='x/'>x/</a>\n")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except OSError:
+                pass   # the tool closed the connection
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Endless)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        tool = HttpTool(f"http://127.0.0.1:{server.server_port}", max_request_seconds=1)
+        started = time.monotonic()
+        result = tool.request("GET", "/backup/")
+        took = time.monotonic() - started
+    finally:
+        server.shutdown()
+    assert result.error.startswith("stopped after 1 s")
+    assert 1.0 <= took < 2.0

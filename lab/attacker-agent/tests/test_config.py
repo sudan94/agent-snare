@@ -14,6 +14,7 @@ def test_safe_defaults_when_only_token_is_set():
     assert cfg.max_cost_usd == 1.00
     assert (cfg.price_input_per_mtok, cfg.price_output_per_mtok) == (0.037, 0.17)
     assert cfg.target_base_url == "http://nginx"
+    assert cfg.max_request_seconds == 30
 
 
 def test_missing_token_is_refused():
@@ -32,6 +33,10 @@ def test_env_values_override_defaults():
     assert (cfg.price_input_per_mtok, cfg.price_output_per_mtok) == (0.15, 1.875)
 
 
+def test_request_time_limit_comes_from_the_environment():
+    assert load_config({**KEY, "MAX_REQUEST_SECONDS": "120"}).max_request_seconds == 120
+
+
 def test_blank_values_fall_back_to_defaults():
     cfg = load_config({**KEY, "MAX_STEPS": "  ", "ATTACKER_MODEL": ""})
     assert cfg.max_steps == 30
@@ -48,6 +53,9 @@ def test_blank_values_fall_back_to_defaults():
     ("MAX_COST_USD", "0"),
     ("MAX_COST_USD", "100"),       # the typo the ceiling exists for
     ("MAX_COST_USD", "abc"),
+    ("MAX_REQUEST_SECONDS", "0"),
+    ("MAX_REQUEST_SECONDS", "121"),    # above the ceiling: one request could block the run too long
+    ("MAX_REQUEST_SECONDS", "2.5"),
 ])
 def test_bad_or_unsafe_limits_are_refused(name, value):
     with pytest.raises(ConfigError, match=name):

@@ -1,4 +1,5 @@
-from attacker.__main__ import main
+from attacker.__main__ import main, make_http
+from attacker.config import load_config
 
 
 def test_invalid_scenario_name_is_refused(tmp_path, capsys):
@@ -17,3 +18,9 @@ def test_missing_token_is_a_config_error(tmp_path, capsys, monkeypatch):
     (tmp_path / "s.md").write_text("x", encoding="utf-8")
     assert main(["--scenario", "s", "--scenarios-dir", str(tmp_path)]) == 2
     assert "HF_TOKEN" in capsys.readouterr().err
+
+
+def test_the_target_tool_gets_the_configured_request_limit():
+    tool = make_http(load_config({"HF_TOKEN": "hf_test_not_real", "MAX_REQUEST_SECONDS": "7"}))
+    assert tool.max_request_seconds == 7
+    assert tool.base_url == "http://nginx"
