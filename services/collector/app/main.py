@@ -17,12 +17,14 @@ from redis.asyncio import Redis
 
 from app.api import router
 from app.content.generator import Generator
+from app.content.session_key import session_key
 from app.content.site import FakeSite
 from app.sessions import SessionRecorder, SessionTracker
 from app.settings import ConfigError, Settings
 from app.store import EventStore
 from app.store_pg import PostgresEventStore
 from app.tarpit.pages import Tarpit
+from app.tarpit.record import TarpitRecorder, VisitRecorder
 from app.tarpit.serve import Sleep, TarpitServer
 from app.tarpit.serve import router as tarpit_router
 
@@ -36,6 +38,7 @@ def create_app(
     sessions: SessionRecorder | None = None,
     clock: Callable[[], float] = time.time,
     sleep: Sleep = asyncio.sleep,
+    tarpit_recorder: VisitRecorder | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     # No silent fallback to memory: events and sessions would vanish on every restart.
@@ -52,16 +55,22 @@ def create_app(
         # The exit stack closes whatever was opened, in reverse order, also when
         # a later step fails.
         async with AsyncExitStack() as stack:
+            pool = tracker = None
             if store is None:
                 pg = await PostgresEventStore.connect(settings.database_url)
                 stack.push_async_callback(pg.close)
                 app.state.store = pg
+                pool = pg.pool
             if sessions is None:
                 redis = Redis.from_url(settings.redis_url, socket_timeout=REDIS_TIMEOUT_SECONDS,
                                        socket_connect_timeout=REDIS_TIMEOUT_SECONDS)
                 stack.push_async_callback(redis.aclose)
                 await redis.ping()  # from_url doesn't connect yet; fail at startup, not on the first event
-                app.state.sessions = SessionTracker(redis, ttl_seconds=settings.session_ttl_seconds)
+                app.state.sessions = tracker = SessionTracker(redis, ttl_seconds=settings.session_ttl_seconds)
+            if tarpit_recorder is None and (pool or tracker):
+                app.state.tarpit.recorder = TarpitRecorder(pool, tracker)
+            # Pushed last, so it runs first at shutdown: recordings finish before pool and Redis close.
+            stack.push_async_callback(app.state.tarpit.drain)
             yield
 
     # No /docs, /redoc or /openapi.json: this is an internal sidecar, and every
@@ -79,7 +88,10 @@ def create_app(
 
     # The tarpit (served to attackers through nginx). sleep is injected so tests don't wait.
     site = FakeSite(Generator(settings.secret), settings.site_name, settings.key_prefix)
-    app.state.tarpit = TarpitServer(Tarpit(site), settings.tarpit_page_seconds, settings.tarpit_max_slow, sleep)
+    app.state.tarpit = TarpitServer(
+        Tarpit(site), settings.tarpit_page_seconds, settings.tarpit_max_slow,
+        key_for=lambda ip, user_agent: session_key(settings.secret, ip, user_agent),
+        sleep=sleep, recorder=tarpit_recorder)
     app.include_router(tarpit_router)
 
     @app.get("/health")

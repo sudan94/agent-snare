@@ -58,6 +58,11 @@ class PostgresEventStore:
             raise
         return cls(pool)
 
+    @property
+    def pool(self) -> asyncpg.Pool:
+        """Shared with the tarpit recorder: one pool per process, not two."""
+        return self._pool
+
     async def close(self) -> None:
         await self._pool.close()
 

@@ -32,3 +32,24 @@ CREATE TABLE IF NOT EXISTS snare_events (
 CREATE INDEX IF NOT EXISTS snare_events_session_time ON snare_events (session_key, created_at);
 -- "Which session did this canary come from?"
 CREATE INDEX IF NOT EXISTS snare_events_canary ON snare_events (canary) WHERE canary IS NOT NULL;
+
+-- One row per tarpit request (v0.5), written when the response ends, also after
+-- a disconnect. No IP or user agent here: session_key links the row to the
+-- session's events, and the personal data stays in snare_events only.
+CREATE TABLE IF NOT EXISTS tarpit_requests (
+    id           bigint        GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    session_key  char(32)      NOT NULL,
+    area         varchar(16)   NOT NULL CHECK (area IN ('/backup/', '/old-admin/', '/api/v0/')),
+    method       varchar(10)   NOT NULL,
+    path         varchar(2048) NOT NULL,
+    status       smallint      NOT NULL CHECK (status BETWEEN 100 AND 599),
+    bytes_sent   integer       NOT NULL CHECK (bytes_sent >= 0),
+    -- dripped: sent slowly (false when the tarpit was full, or nothing to drip).
+    -- finished: the whole page went out; false = the client left early.
+    dripped      boolean       NOT NULL,
+    finished     boolean       NOT NULL,
+    started_at   timestamptz   NOT NULL,
+    duration_ms  integer       NOT NULL CHECK (duration_ms >= 0)
+);
+
+CREATE INDEX IF NOT EXISTS tarpit_requests_session_time ON tarpit_requests (session_key, started_at);

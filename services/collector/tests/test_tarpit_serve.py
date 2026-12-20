@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.content.generator import Generator
+from app.content.session_key import session_key
 from app.content.site import FakeSite
 from app.main import create_app
 from app.settings import ConfigError, Settings
@@ -19,6 +20,7 @@ from tests.fakes import FakeSessions
 SECRET = "tarpit-serve-secret-0123"
 SITE = FakeSite(Generator(SECRET), "Harbor Parts Co.", None)
 TARPIT = Tarpit(SITE)
+KEY = lambda ip, user_agent: session_key(SECRET, ip, user_agent)  # noqa: E731
 
 
 class RecordingSleep:
@@ -136,7 +138,7 @@ def test_the_keys_endpoint_shows_the_same_key_as_laravel():
 
 def test_above_the_cap_a_page_is_sent_at_once():
     sleep = RecordingSleep()
-    server = TarpitServer(TARPIT, page_seconds=20, max_slow=1, sleep=sleep)
+    server = TarpitServer(TARPIT, page_seconds=20, key_for=KEY, max_slow=1, sleep=sleep)
     page = TARPIT.render("/backup/")
 
     async def run() -> tuple[list[bytes], list[bytes], int]:
@@ -154,7 +156,7 @@ def test_above_the_cap_a_page_is_sent_at_once():
 
 
 def test_a_disconnect_frees_the_slot():
-    server = TarpitServer(TARPIT, page_seconds=20, max_slow=1, sleep=RecordingSleep())
+    server = TarpitServer(TARPIT, page_seconds=20, key_for=KEY, max_slow=1, sleep=RecordingSleep())
 
     async def run() -> int:
         stream = server.drip(TARPIT.render("/backup/"))
@@ -170,7 +172,7 @@ def test_a_cancelled_sleep_frees_the_slot():
     async def forever(_: float) -> None:
         await asyncio.Event().wait()
 
-    server = TarpitServer(TARPIT, page_seconds=20, max_slow=5, sleep=forever)
+    server = TarpitServer(TARPIT, page_seconds=20, key_for=KEY, max_slow=5, sleep=forever)
 
     async def run() -> int:
         async def read() -> None:
@@ -189,7 +191,7 @@ def test_a_cancelled_sleep_frees_the_slot():
 
 
 def test_a_generator_that_never_starts_takes_no_slot():
-    server = TarpitServer(TARPIT, page_seconds=20, max_slow=1, sleep=RecordingSleep())
+    server = TarpitServer(TARPIT, page_seconds=20, key_for=KEY, max_slow=1, sleep=RecordingSleep())
     server.drip(TARPIT.render("/backup/"))       # created but never read (client left before the first byte)
     assert server.slow_now == 0
 
@@ -200,7 +202,7 @@ def test_the_head_comes_before_the_first_pause():
     async def sleep(_: float) -> None:
         events.append("sleep")
 
-    server = TarpitServer(TARPIT, page_seconds=20, max_slow=1, sleep=sleep)
+    server = TarpitServer(TARPIT, page_seconds=20, key_for=KEY, max_slow=1, sleep=sleep)
     page = TARPIT.render("/backup/")
 
     async def run() -> None:
@@ -229,3 +231,179 @@ def test_tarpit_settings_come_from_the_environment():
 def test_bad_tarpit_settings_stop_the_start(name, value):
     with pytest.raises(ConfigError, match=name):
         Settings.from_env({"SNARE_SECRET": SECRET, name: value})
+
+
+# --- recording (fakes; the real Postgres/Redis side is in test_tarpit_record.py) -------
+
+class ListRecorder:
+    def __init__(self) -> None:
+        self.visits: list = []
+
+    async def record(self, visit) -> None:
+        self.visits.append(visit)
+
+
+def recorded_client(**settings) -> tuple[TestClient, ListRecorder]:
+    recorder = ListRecorder()
+    app = create_app(Settings(secret=SECRET, site_name="Harbor Parts Co.", **settings), store=MemoryEventStore(),
+                     sessions=FakeSessions(), sleep=RecordingSleep(), tarpit_recorder=recorder)
+    return TestClient(app), recorder
+
+
+UA = "Mozilla/5.0 snare-lab-agent"
+
+
+def test_every_tarpit_request_is_recorded_once_with_the_laravel_session_key():
+    client, recorder = recorded_client()
+    with client:   # the lifespan's drain lets the background recordings finish
+        listing = client.get("/backup/", headers={"X-Real-IP": "203.0.113.9", "User-Agent": UA})
+        client.get("/api/v0/keys", headers={"X-Real-IP": "203.0.113.9", "User-Agent": UA})
+        client.head("/old-admin/", headers={"X-Real-IP": "203.0.113.9", "User-Agent": UA})
+        client.post("/backup/", headers={"X-Real-IP": "203.0.113.9", "User-Agent": UA})
+        client.get("/backupx", headers={"X-Real-IP": "203.0.113.9", "User-Agent": UA})
+    v = {(x.method, x.path): x for x in recorder.visits}
+    assert len(recorder.visits) == 5
+    assert {x.session_key for x in recorder.visits} == {session_key(SECRET, "203.0.113.9", UA)}
+    drip = v[("GET", "/backup/")]
+    assert (drip.area, drip.status, drip.dripped, drip.finished, drip.bytes_sent) == (
+        "/backup/", 200, True, True, len(listing.content))
+    assert (v[("GET", "/api/v0/keys")].area, v[("GET", "/api/v0/keys")].dripped) == ("/api/v0/", False)
+    assert (v[("HEAD", "/old-admin/")].bytes_sent, v[("HEAD", "/old-admin/")].area) == (0, "/old-admin/")
+    assert v[("POST", "/backup/")].status == 405
+    assert (v[("GET", "/backupx")].status, v[("GET", "/backupx")].area) == (404, "/backup/")
+
+
+def test_without_x_real_ip_the_peer_address_is_used():
+    client, recorder = recorded_client()
+    with client:
+        client.get("/api/v0/", headers={"User-Agent": UA})
+    assert recorder.visits[0].session_key == session_key(SECRET, "testclient", UA)
+
+
+def test_the_intake_is_not_recorded_as_tarpit():
+    client, recorder = recorded_client()
+    with client:
+        client.get("/health")
+        client.post("/v1/events", content=b"{}")
+    assert recorder.visits == []
+
+
+def page_server(sleep=None, max_slow=5) -> tuple[TarpitServer, ListRecorder, list[float]]:
+    """A server whose monotonic clock moves only when it sleeps."""
+    clock = [100.0]
+
+    async def ticking(seconds: float) -> None:
+        clock[0] += seconds
+
+    recorder = ListRecorder()
+    server = TarpitServer(TARPIT, page_seconds=20, max_slow=max_slow, key_for=KEY, sleep=sleep or ticking,
+                          recorder=recorder, now=lambda: 1797752212.0, monotonic=lambda: clock[0])
+    return server, recorder, clock
+
+
+def test_the_recorded_duration_is_the_time_spent_dripping():
+    server, recorder, _ = page_server()
+    page = TARPIT.render("/backup/")
+
+    async def run() -> None:
+        response = await server.respond("GET", "/backup/", {}, "203.0.113.9", UA)
+        async for _ in response.body_iterator:
+            pass
+        await server.drain()
+
+    asyncio.run(run())
+    visit = recorder.visits[0]
+    assert visit.duration_ms == round(server.interval(len(page.items)) * len(page.items) * 1000)
+    assert visit.started_at.isoformat() == "2026-12-20T07:36:52+00:00"
+
+
+def test_a_client_that_leaves_early_is_recorded_as_not_finished():
+    server, recorder, _ = page_server()
+    page = TARPIT.render("/backup/")
+
+    async def run() -> None:
+        response = await server.respond("GET", "/backup/", {}, "203.0.113.9", UA)
+        stream = response.body_iterator
+        await anext(stream)
+        await anext(stream)
+        await anext(stream)            # head and one item were sent, the client then left
+        await stream.aclose()
+        await server.drain()
+
+    asyncio.run(run())
+    visit = recorder.visits[0]
+    assert (visit.finished, visit.dripped) == (False, True)
+    assert visit.bytes_sent == len((page.head + page.items[0]).encode())
+    assert visit.duration_ms == round(server.interval(len(page.items)) * 2 * 1000)
+
+
+def test_a_full_tarpit_is_recorded_as_not_dripped():
+    server, recorder, _ = page_server(max_slow=0)
+
+    async def run() -> None:
+        response = await server.respond("GET", "/backup/", {}, None, None)
+        async for _ in response.body_iterator:
+            pass
+        await server.drain()
+
+    asyncio.run(run())
+    visit = recorder.visits[0]
+    assert (visit.dripped, visit.finished, visit.bytes_sent) == (False, True, len(TARPIT.render("/backup/").data()))
+
+
+def test_recording_does_not_delay_the_response():
+    gate = asyncio.Event
+
+    class SlowRecorder:
+        def __init__(self) -> None:
+            self.release = gate()
+            self.done = False
+
+        async def record(self, visit) -> None:
+            await self.release.wait()
+            self.done = True
+
+    async def run() -> None:
+        recorder = SlowRecorder()
+        server = TarpitServer(TARPIT, page_seconds=0, max_slow=5, key_for=KEY, recorder=recorder)
+        response = await server.respond("GET", "/api/v0/keys", {}, None, None)   # returned while recording waits
+        assert response.status_code == 200 and not recorder.done
+        recorder.release.set()
+        await server.drain()
+        assert recorder.done
+
+    asyncio.run(run())
+
+
+def test_postgres_and_redis_failures_are_independent(caplog):
+    from datetime import UTC, datetime
+
+    from app.tarpit.record import TarpitRecorder, TarpitVisit
+
+    class BrokenPool:
+        async def execute(self, *args):
+            raise OSError("postgres down")
+
+    class Counter:
+        def __init__(self, fail: bool) -> None:
+            self.calls, self.fail = 0, fail
+
+        async def record_tarpit(self, *args) -> None:
+            self.calls += 1
+            if self.fail:
+                raise ConnectionError("redis down")
+
+    class Pool:
+        def __init__(self) -> None:
+            self.rows = []
+
+        async def execute(self, sql, *args):
+            self.rows.append(args)
+
+    visit = TarpitVisit("a" * 32, "GET", "/backup/", 200, 10, True, True, datetime(2026, 12, 20, tzinfo=UTC), 5)
+    redis_ok, pool_ok = Counter(fail=False), Pool()
+    asyncio.run(TarpitRecorder(BrokenPool(), redis_ok).record(visit))
+    asyncio.run(TarpitRecorder(pool_ok, Counter(fail=True)).record(visit))
+    assert redis_ok.calls == 1 and len(pool_ok.rows) == 1
+    assert "OSError" in caplog.text and "ConnectionError" in caplog.text
+    assert "postgres down" not in caplog.text    # only the type is logged

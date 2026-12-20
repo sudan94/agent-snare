@@ -1167,3 +1167,28 @@
   - Mutation checks: 8 of 8 caught (slot never freed, cap off by one, pause before head, no 1 s ceiling, HEAD drips, POST allowed, tail dropped, site name ignored).
   - Credential-format scan clean.
 - Not tested automatically: that `to_thread` keeps the event loop free (the effect is a few ms of latency). The live check above covers the practical case.
+
+## 2026-12-20 · v0.5 · Step 5: tarpit recording
+
+- `app/schema.sql`: new table `tarpit_requests` (session_key, area, method, path, status, bytes_sent, dripped, finished, started_at, duration_ms) with an index on (session_key, started_at). No IP or user agent: the session key links each row to the session's events, which keep the personal data in one place.
+- New `app/tarpit/record.py`:
+  - `TarpitVisit`, with `area` = the prefix: `/backup`, `/backup/x` and `/backupx` all count as `/backup/`.
+  - `TarpitRecorder` writes the Postgres row and the Redis counters independently, so one store being down doesn't lose the other; errors are logged by type only.
+  - `NoRecorder` for tests.
+- `app/sessions.py`: a second Lua script `record_tarpit` (`tarpit_requests`, `tarpit_ms`, first/last seen, sliding expiry). `get()` reads a tarpit-only session (no `events` field) as 0 events.
+- `app/tarpit/serve.py`:
+  - The session key comes from `X-Real-IP` (or the peer address) and the user agent, with the same formula as Laravel.
+  - Every request is recorded exactly once: immediate answers right away, drips in the generator's `finally` (`finished = False` when the client left).
+  - A chunk counts as sent once the server comes back for the next one.
+  - Recording runs as a background task, with references kept in a set; `drain()` waits for them at shutdown.
+- `app/main.py`: the lifespan builds the `TarpitRecorder` from the opened pool and tracker and runs `drain` first at shutdown (pushed last onto the exit stack). `tarpit_recorder` is injectable.
+- `app/store_pg.py`: a `pool` property, so the tarpit shares the event store's pool.
+- Tests:
+  - `tests/test_tarpit_serve.py` (+9, fakes): one record per request with the Laravel session key; peer address without X-Real-IP; the intake isn't recorded; duration = drip time; early disconnect = not finished, with exact bytes; a full tarpit = not dripped; recording doesn't delay the response; Postgres and Redis failures are independent, and only the error type is logged.
+  - New `tests/test_tarpit_record.py` (3, real Postgres/Redis): through the real lifespan, rows land in Postgres and in the same Redis session as a decoy event; a tarpit-only session and its window; an aborted visit and a long path are stored.
+- Checks:
+  - `docker compose -f compose.test.yml run --rm --build tests`: 268 passed, 0 skipped.
+  - Live check with uvicorn: a client that left after 3 chunks was recorded as not finished (347 bytes, 620 ms), the slot was freed, and a full page was recorded as finished (6026 ms at 6 s page time).
+  - Mutation checks: 7 of 7 caught (finished too early, bytes counted before sending, X-Real-IP ignored, HEAD counts body bytes, 405 not recorded, Redis skipped when Postgres fails, error text logged).
+  - Credential-format scan clean.
+- Note: a request whose client leaves before the first byte (the generator never starts) is not recorded. That's a rare edge case, documented in `drip()`.
