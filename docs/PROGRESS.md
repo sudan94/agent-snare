@@ -1314,3 +1314,11 @@
 - `services/collector/app/settings.py`: `score_weights` (`SNARE_SCORE_<RULE>`, whole numbers 0-100, 0 = rule off) and `visit_gap_minutes` (1-1440). Invalid values stop the collector at startup with the variable's name; checked also when Settings is built directly. Unknown `SNARE_SCORE_*` names are ignored. Both shown in the repr.
 - Added `tests/test_settings.py` (29 tests). Collector suite: 346 passed. Mutation checks 6/6 caught.
 - Not yet passed through `lab/docker-compose.yml` (defaults apply); that comes with the lab steps if wanted.
+
+## 2026-12-20 · v0.6 · Step 3a: visits (pure)
+
+- Step 3 split in two: 3a visit splitting (pure), 3b `session_scores` table + store (real Postgres).
+- Added `services/collector/app/scoring/visits.py`: `split_visits(session_key, events, tarpit, gap)`. A new visit starts after a quiet gap > gap (exactly the gap does not split). Canary reflections from another session that name this one as origin don't open or extend visits; they go to the visit that received the canary (its own decoy_hit/robots_fetch with that canary), else the latest visit started before the reflection. Always split the whole session again (a late event can join two visits).
+- `rules.py`: `EventFact.canary` (optional field).
+- Added `tests/test_scoring_visits.py` (20 tests). Collector suite: 366 passed. Mutation checks 7/7 caught (one survived at first: an own later echo of a canary moved the foreign credit; test added).
+- Real lab session 32ef…: two visits, 08:50-08:52 (v0.4 run, 17 events, score 100, ttfb 7 s) and 12:15-12:18 (v0.5 run, 14 events + 8 tarpit, score 100, ttfb 2 s).

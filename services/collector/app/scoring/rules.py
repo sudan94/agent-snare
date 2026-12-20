@@ -47,6 +47,7 @@ class EventFact:
     session_key: str | None
     origin_session_key: str | None
     at: datetime              # created_at, timezone-aware
+    canary: str | None = None  # issued (decoy_hit, robots_fetch) or reflected (canary_reflected)
 
 
 @dataclass(frozen=True)
