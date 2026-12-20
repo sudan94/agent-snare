@@ -2,6 +2,7 @@
 
 namespace AgentSnare\LaravelSnare\Jobs;
 
+use AgentSnare\LaravelSnare\Collector\CollectorForwarder;
 use AgentSnare\LaravelSnare\Detection\Finding;
 use AgentSnare\LaravelSnare\Models\SnareEvent;
 use AgentSnare\LaravelSnare\Models\SnareHoneytoken;
@@ -15,7 +16,8 @@ use Throwable;
  *   key     -> is its hash in snare_honeytokens? If not, it is ignored.
  *   canary  -> which session received it (if not the sender itself)?
  *
- * Like RecordDecoyHit, it does not implement ShouldQueue (v0.4 adds that).
+ * Like RecordDecoyHit, it does not implement ShouldQueue; in full mode each
+ * stored event is handed to the collector (CollectorForwarder).
  */
 final class RecordDetection
 {
@@ -36,7 +38,7 @@ final class RecordDetection
         foreach ($this->findings as $finding) {
             try {
                 if ($event = $this->event($finding)) {
-                    SnareEvent::create($this->base + $event);
+                    CollectorForwarder::forward(SnareEvent::create($this->base + $event));
                 }
             } catch (Throwable $e) {
                 // The response is already sent; never turn this into an error.

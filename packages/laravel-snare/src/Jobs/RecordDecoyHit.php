@@ -2,6 +2,7 @@
 
 namespace AgentSnare\LaravelSnare\Jobs;
 
+use AgentSnare\LaravelSnare\Collector\CollectorForwarder;
 use AgentSnare\LaravelSnare\Models\SnareEvent;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Throwable;
@@ -11,8 +12,8 @@ use Throwable;
  * in the same PHP process after the response has gone out: no queue worker
  * needed (lite mode), and the visitor never waits for the INSERT.
  *
- * It does not implement ShouldQueue on purpose. v0.4 adds the queued path
- * that sends events to the collector.
+ * It does not implement ShouldQueue on purpose. In full mode it then hands
+ * the stored event to the collector (CollectorForwarder).
  */
 final class RecordDecoyHit
 {
@@ -26,12 +27,16 @@ final class RecordDecoyHit
     public function handle(): void
     {
         try {
-            SnareEvent::create($this->attributes);
+            $event = SnareEvent::create($this->attributes);
         } catch (Throwable $e) {
             // The response is already sent; a missing table (migration not run)
             // or a DB outage must not turn into an error for the app. It is
             // still reported to the app's log / error tracker.
             report($e);
+
+            return; // not stored, so not sent either
         }
+
+        CollectorForwarder::forward($event);
     }
 }

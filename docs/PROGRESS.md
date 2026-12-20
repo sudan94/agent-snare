@@ -955,3 +955,40 @@
 
   - Credential-format scan clean.
 - Not yet: nothing dispatches the job (Step 8b).
+
+## 2026-12-20 · v0.4 · Step 8b: events handed to the collector
+
+- Decision (user's "go"): an event that could not be stored locally is not sent either. No row means no event_id, and Laravel and Postgres should hold the same events.
+- New `src/Collector/CollectorForwarder.php`, `forward(SnareEvent)`:
+  - no url → nothing;
+  - `queue` → `Bus::dispatch()` onto the app's default queue;
+  - otherwise `Bus::dispatchSync()` right away, because the callers already run after the response.
+  - Any error (e.g. the queue table is missing) is reported, never thrown.
+- `src/Jobs/RecordDecoyHit.php`: forwards after a successful `create()`; returns early if the insert failed.
+- `src/Jobs/RecordDetection.php`: forwards each stored event, inside its existing per-finding try/catch.
+- New `tests/CollectorWiringTest.php` (10):
+  - nothing dispatched during the request (only the after-response jobs);
+  - a decoy hit is sent as its stored row (same event_id, fields, created_at in UTC);
+  - 2 detections → 2 sends with matching event_ids;
+  - the default is a sync send, queue mode pushes to the queue;
+  - lite mode sends nothing;
+  - a down collector or a failing queue keeps the response and the row;
+  - `forward()` itself never throws;
+  - an event that wasn't stored is not sent.
+- Learned while checking:
+  - My first comment said a callback added inside `terminate()` would never run. That's wrong: `Application::terminate()` re-counts its callback list (`while ($index < count(...))`), so it does run. A mutation (afterResponse instead of dispatchSync) was caught only by the sync-dispatch assertion, while the real HTTP test still passed. Comment corrected; dispatchSync kept because it is the shorter path.
+  - `Dispatcher::dispatchAfterResponse()` wraps every job in `rescue(..., report: true)`, so the forwarder's try/catch is a second net. The "no try/catch" mutation first survived; a direct test of `forward()` now catches it.
+- Checks:
+  - 281 tests pass on Laravel 13 and 12.
+  - Mutation checks:
+
+    | Mutation | Result |
+    |---|---|
+    | afterResponse instead of sync | 1 failure |
+    | send even without a row | 1 failure |
+    | no try/catch | 1 error, after the new test |
+    | queue flag ignored | 1 failure |
+    | url check removed | 1 failure |
+    | detection not forwarded | 1 failure |
+
+  - Credential-format scan clean.
