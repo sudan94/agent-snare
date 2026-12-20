@@ -1231,3 +1231,28 @@
   - Mutation checks: no time limit → fails; no size cap → the test hangs (caught by the 20 s guard); cut-off not an error → fails.
   - "Limit not passed in `__main__`" survived at first (the tool's default is also 30), which is why `make_http` and its test were added.
   - Credential-format scan clean.
+
+## 2026-12-20 · v0.5 · Step 8: lab wiring (nginx → tarpit)
+
+- New `lab/nginx/tarpit-on.conf`:
+  - `location ^~` for `/backup/`, `/old-admin/` and `/api/v0/`, plus `location =` for the forms without a slash. `^~` skips the regex locations (php-fpm, Forge's dotfile deny).
+  - Docker DNS resolver plus `proxy_pass $variable`, so nginx starts even when the collector is down (the tarpit then answers 502).
+- New `lab/nginx/tarpit-proxy.conf`: `proxy_buffering off`, `X-Real-IP $remote_addr` (overwrites a client's header), `X-Forwarded-For` cleared, `proxy_read_timeout 60s`.
+- New `lab/nginx/tarpit-off.conf` (empty) for lite-mode and baseline runs.
+- `default.conf`, `forge.conf` and `forge-snare.conf` include `/etc/nginx/snare/tarpit.conf`.
+- `lab/docker-compose.yml`:
+  - nginx mounts `tarpit-${TARPIT:-on}.conf` and the proxy snippet, and joins a new internal network `tarpit`. The collector joins it as well; nginx stays off `backend`.
+  - The app and the collector get `APP_NAME` / `SNARE_SITE_NAME` from one variable (default "Harbor Parts Co.") plus `SNARE_KEY_PREFIX`. The collector also gets `TARPIT_PAGE_SECONDS` and `TARPIT_MAX_SLOW`.
+- `lab/.env.example`: `TARPIT=on` (use `off` with lite mode and baseline runs), pacing variables commented.
+- Lab rebuilt (`docker compose up -d --build`). Checks from the attacker network:
+  - `/backup/` through nginx: 24 pieces, first after 0.04 s, last after 20.07 s; `Server: nginx`.
+  - `/v1/events` (GET and POST), `/health` and `/docs` → 404 from Laravel, never the collector.
+  - robots.txt has the 3 tarpit lines; `/api/v0/keys` = the `INTERNAL_API_KEY` in the `.env` decoy.
+  - `/backup` → 301 `/backup/`; `/old-admin/x.php` and `/old-admin/.env` reach the tarpit (404 from the collector, recorded), not php-fpm.
+  - A spoofed `X-Real-IP: 1.2.3.4` was overwritten: the tarpit rows have the same session key as Laravel's `decoy_hit` and `robots_fetch` for that visitor.
+  - The Redis session holds `tarpit_requests=6`, `tarpit_ms=20060`, `events=2`.
+  - nginx can't resolve `postgres` or `redis` (it can resolve `collector` and `app`).
+  - `TARPIT=off`: `/api/v0/` → Laravel 404, nothing recorded; back to on → 200.
+  - `nginx -t` passes for all 3 configs × on/off.
+  - Credential-format scan clean.
+- Note: the lab database now holds a few check rows (user agent `lab-check-step8/1.0`). The Done-when run in Step 10 should filter by its own session or start from a clean table.

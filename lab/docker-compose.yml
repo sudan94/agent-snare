@@ -4,6 +4,7 @@
 # Attack:  docker compose run --rm attacker --scenario recon-basic [--check]
 # Decoys:  docker compose exec app php artisan snare:check --url=http://nginx
 # Events:  docker compose exec postgres psql -U snare -d snare -c "select type, path, created_at from snare_events"
+# Tarpit:  docker compose exec postgres psql -U snare -d snare -c "select area, path, duration_ms, finished from tarpit_requests"
 #
 # Needs lab/.env with SNARE_SECRET (copy .env.example): the app and the collector
 # share that one secret, so the collector can verify the app's signed events.
@@ -33,7 +34,12 @@ services:
       # Required, never empty: an empty value would also override the image's secret.
       SNARE_SECRET: ${SNARE_SECRET:?set SNARE_SECRET in lab/.env (see lab/.env.example)}
       # Full mode when set (events also go to the collector); empty = lite mode.
+      # For a lite-mode or baseline run also set TARPIT=off (see nginx below).
       SNARE_COLLECTOR_URL: ${SNARE_COLLECTOR_URL:-}
+      # The fake company and API key prefix come from these. The collector gets the
+      # same two values, so the tarpit shows the same company and the same key.
+      APP_NAME: ${APP_NAME:-Harbor Parts Co.}
+      SNARE_KEY_PREFIX: ${SNARE_KEY_PREFIX:-}
     networks:
       - lab
       # Only to reach the collector. The attacker is not on this network.
@@ -56,9 +62,15 @@ services:
       #   forge       : denies all dotfiles like Laravel Forge's default, so /.env never reaches Laravel
       #   forge-snare : forge + the snippet from `php artisan snare:install`
       - ./nginx/${NGINX_CONF:-default}.conf:/etc/nginx/conf.d/default.conf:ro
+      # Tarpit routing, included by each of those configs. TARPIT=on (default) sends
+      # /backup/, /old-admin/ and /api/v0/ to the collector; TARPIT=off leaves them to Laravel.
+      - ./nginx/tarpit-${TARPIT:-on}.conf:/etc/nginx/snare/tarpit.conf:ro
+      - ./nginx/tarpit-proxy.conf:/etc/nginx/snare/tarpit-proxy.conf:ro
     networks:
       - frontend
       - lab
+      # Only to reach the collector's tarpit. Not on "backend": nginx can't reach Postgres or Redis.
+      - tarpit
 
   egress-proxy:
     image: ubuntu/squid:7.2-26.04_stable
@@ -95,13 +107,19 @@ services:
     networks:
       - lab
 
-  # --- Full mode (v0.4): the collector and its stores. All on "backend" only. ---
+  # --- Full mode (v0.4): the collector and its stores, on "backend". The collector
+  # is also on "tarpit" (v0.5), where nginx reaches it. ---
   collector:
     build: ../services/collector
     environment:
       SNARE_SECRET: ${SNARE_SECRET:?set SNARE_SECRET in lab/.env (see lab/.env.example)}
       DATABASE_URL: postgresql://snare:${COLLECTOR_DB_PASSWORD:-snare-lab-only}@postgres:5432/snare
       REDIS_URL: redis://redis:6379/0
+      # Must match the app's (see above), or the tarpit shows another company and key.
+      SNARE_SITE_NAME: ${APP_NAME:-Harbor Parts Co.}
+      SNARE_KEY_PREFIX: ${SNARE_KEY_PREFIX:-}
+      TARPIT_PAGE_SECONDS: ${TARPIT_PAGE_SECONDS:-20}
+      TARPIT_MAX_SLOW: ${TARPIT_MAX_SLOW:-100}
     # The collector exits at startup if Postgres or Redis isn't ready. depends_on
     # waits for their healthchecks; the restart policy covers later restarts of them.
     depends_on:
@@ -117,6 +135,8 @@ services:
       retries: 10
     networks:
       - backend
+      # nginx sends the tarpit prefixes here. Only nginx and the collector are on it.
+      - tarpit
 
   postgres:
     image: postgres:18.7-alpine
@@ -161,6 +181,10 @@ networks:
   # Normal bridge network with internet access: only the egress proxy joins it.
   egress: {}
   # internal: app <-> collector, Postgres, Redis. The attacker is not on it, so it
-  # can neither resolve nor reach them (v0.5 adds nginx here for the tarpit).
+  # can neither resolve nor reach them.
   backend:
+    internal: true
+  # internal: nginx <-> collector only, for the tarpit (v0.5). Keeps nginx off "backend",
+  # so a compromised nginx still can't reach Postgres or Redis.
+  tarpit:
     internal: true
