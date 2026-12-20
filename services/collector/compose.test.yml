@@ -1,4 +1,4 @@
-# Test-only stack: the collector's tests against a real, throwaway Postgres.
+# Test-only stack: the collector's tests against a real, throwaway Postgres and Redis.
 #   docker compose -f compose.test.yml run --rm --build tests
 #   docker compose -f compose.test.yml down
 # The password below is not a secret: the database lives in memory (tmpfs) and
@@ -20,12 +20,25 @@ services:
       timeout: 3s
       retries: 30
 
+  redis:
+    image: redis:8.6.10-alpine
+    # Memory only: no snapshots, no append-only file.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
   tests:
     build: .
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       TEST_DATABASE_URL: postgresql://snare:snare-test-only@postgres:5432/snare_test
+      TEST_REDIS_URL: redis://redis:6379/0
     # -rs lists skipped tests, so a missing database can't hide behind "passed".
     command: ["python", "-m", "pytest", "-q", "-rs", "-p", "no:warnings"]

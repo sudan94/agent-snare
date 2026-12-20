@@ -732,3 +732,79 @@
 
   - Credential-format scan clean.
 - Not yet: the running app still uses the in-memory store. Connecting it to Postgres (a `DATABASE_URL` setting, opening and closing the pool at startup and shutdown) is in no step of the plan. Proposed as Step 4b.
+
+## 2026-12-20 · v0.4 · Step 4b: app wired to Postgres (added to the plan with the user's "go")
+
+- `docs/plans/v0.4.md`: new row 4b.
+- `services/collector/app/settings.py`: `database_url` (env `DATABASE_URL`, blank = unset).
+  - It must be `postgresql://` or `postgres://` with a host and a numeric port.
+  - Errors never echo the URL.
+  - `repr()` shows `safe_database_url` (password replaced by `***`).
+- `services/collector/app/main.py`:
+  - `create_app()` refuses to start without `DATABASE_URL` unless a store is injected; there is no silent in-memory fallback.
+  - A FastAPI lifespan opens `PostgresEventStore` before the first request and closes it at shutdown.
+  - An injected store is set right away (TestClient without `with` still works) and isn't closed by the app.
+- `app/store.py`: docstrings only.
+- Tests:
+  - `test_health.py`: URL from env, missing URL refuses, factory doesn't connect, 4 invalid URLs, password never in repr or errors.
+  - `test_store_pg.py`: +2:
+    - the lifespan opens Postgres, intake stores, and shutdown closes the pool;
+    - an unreachable DB fails startup.
+- Bug found by the tests: `urlsplit` checks the port only when `.port` is read, so `postgres:notaport` passed. Fixed.
+- Checks:
+  - 73 pass with Postgres; 63 pass + 10 skipped without it.
+  - Real uvicorn in the image:
+    - without the URL: exits with "DATABASE_URL must be set.";
+    - unreachable DB: "Application startup failed. Exiting.";
+    - with Postgres: `/health` ok, table created, clean shutdown.
+  - Mutation checks:
+
+    | Mutation | Failures |
+    |---|---|
+    | no URL check | 1 |
+    | pool not closed | 1 |
+    | password in repr | 1 |
+
+  - Credential-format scan clean.
+- Note for Step 6: if Postgres isn't ready, the collector exits at startup, so the lab compose needs `depends_on: condition: service_healthy` (and a restart policy).
+
+## 2026-12-20 · v0.4 · Step 5: Redis session state
+
+- New `services/collector/app/sessions.py`: `SessionTracker(redis, ttl_seconds=86400)`.
+  - One hash per session, `snare:session:<session_key>`, with fields `events`, `first_seen`, `last_seen` (unix seconds of created_at) and `type:<type>` counts.
+  - `record(event)`: one Lua script, so the update is atomic.
+    - `first_seen`/`last_seen` are min/max, because events can arrive out of order.
+    - EXPIRE is renewed on every event (a sliding TTL).
+    - Events without a session_key are ignored.
+  - `get(session_key)` → `SessionState` or None.
+  - No IP or user agent is copied to Redis.
+  - It does not filter duplicates itself: the caller must call it only for new events.
+- `pyproject.toml`: redis 8.2.1 (approved pin).
+- `compose.test.yml`: `redis:8.6.10-alpine` (no persistence, healthcheck); `TEST_REDIS_URL`.
+- New `tests/test_sessions.py`, 10 tests:
+  - first event;
+  - out-of-order first/last plus type counts;
+  - sessions kept apart;
+  - TTL renewed;
+  - expired session gone;
+  - no session_key ignored;
+  - 50 concurrent updates all counted;
+  - only the 4 expected fields, no IP or UA;
+  - unknown session → None;
+  - ttl must be ≥ 1.
+- Checks:
+  - 83 pass with Postgres and Redis; 63 pass + 20 skipped without them.
+  - Mutation checks:
+
+    | Mutation | Failures |
+    |---|---|
+    | first_seen = latest arrival | 2 |
+    | last_seen = latest arrival | 2 |
+    | no EXPIRE | 2 |
+    | no per-type count | 4 |
+    | non-atomic read-modify-write in Python | 6 |
+    | IP copied into the hash | 1, the privacy test |
+
+    The first version of the IP mutation crashed the script (a missing argument) instead of storing the IP, so it was redone properly.
+  - Credential-format scan clean.
+- Not yet: the intake doesn't call the tracker, and the app has no `REDIS_URL`. Proposed as Step 5b. The plan's test "duplicates not counted twice" belongs there, because the intake is what decides new vs duplicate.

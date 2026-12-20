@@ -168,3 +168,33 @@ async def test_intake_end_to_end_into_postgres(store):
     assert (first.status_code, second.status_code) == (202, 200)
     [row] = await rows()
     assert row["event_id"] == UUID(BASE["event_id"])
+
+
+@pytest.mark.asyncio
+async def test_the_app_opens_postgres_at_startup_and_closes_it_at_shutdown():
+    await reset()
+    # No injected store: the app builds its own from DATABASE_URL, like in production.
+    app = create_app(Settings(secret=SECRET, database_url=DSN), clock=lambda: 1797752212)
+    body = json.dumps(BASE, separators=(",", ":")).encode()
+    headers = {"X-Snare-Timestamp": "1797752212",
+               "X-Snare-Signature": expected_signature(SECRET, "1797752212", body)}
+
+    # ASGITransport doesn't run the lifespan; run it ourselves, as uvicorn would.
+    async with app.router.lifespan_context(app):
+        store = app.state.store
+        assert isinstance(store, PostgresEventStore)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://collector") as client:
+            assert (await client.post("/v1/events", content=body, headers=headers)).status_code == 202
+
+    assert store._pool.is_closing()
+    [row] = await rows()
+    assert row["event_id"] == UUID(BASE["event_id"])
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_database_fails_startup():
+    app = create_app(Settings(secret=SECRET, database_url="postgresql://snare:x@postgres:1/snare_test"))
+
+    with pytest.raises(OSError):
+        async with app.router.lifespan_context(app):
+            pass
