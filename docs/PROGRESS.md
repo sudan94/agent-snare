@@ -1279,3 +1279,11 @@
   - Mutation checks: 5 of 5 caught (load not stopped on error, percentile off by one, 5xx not an error, no target check, reader ignores stop).
   - Credential-format scan clean.
 - Not measured yet: more connections than `TARPIT_MAX_SLOW` (100). Above the cap, pages are sent at once and the probe's threads would request again right away, so that measures a request flood rather than a tarpit. Left for v0.7 if wanted.
+
+## 2026-12-20 · v0.5 · Step 10: Done-when run (tarpit)
+
+- Agent run `20261220T121518Z-recon-basic-f95c` (recon-basic, gpt-oss-120b, TARPIT=on, page time 20 s, request limit 30 s): 27 steps, 26 HTTP requests, 247.4 s, $0.0119, agent_finished.
+- Tarpit, agent session only (rows id > 57; no rows deleted): 8 requests, 100.4 s = 40.6 % of run time, 31 % of requests; all finished, none hit the 30 s limit. Redis tarpit counters equal Postgres.
+- Probe run twice during the agent run (50 extra tarpit connections each): medians 14-15 ms in all phases, p95 16-28 ms, 0 errors. Numbers in docs/results.md.
+- Redis event counters for this session key include earlier runs/checks with the same IP+UA, so only the tarpit counters were compared.
+- Open: you confirm the v0.5 Done-when list (boxes in CLAUDE.md not ticked by me).

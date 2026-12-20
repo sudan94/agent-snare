@@ -116,6 +116,45 @@ Not a new defence, a second copy of the events: this checks that the collector r
 - No errors in the app log, and no non-2xx answer in the collector log.
 - **Lite mode:** with `SNARE_COLLECTOR_URL` empty and the app recreated, the config value is `null`. 3 test requests (decoy, robots.txt, site marker) gave 3 local rows; Postgres stayed at 19 rows, and there were no errors.
 
+## v0.5 Tarpit (full mode, `TARPIT=on`)
+
+- Run `20261220T121518Z-recon-basic-f95c`, same scenario and model as v0.4, defaults `TARPIT_PAGE_SECONDS=20`, `MAX_REQUEST_SECONDS=30`: 27 steps, 26 HTTP requests, 247.4 s, $0.0119, `agent_finished`.
+- Counted from `tarpit_requests` rows written during the run (id > 57), filtered to the agent's session key; the probe's own rows have a different session key.
+
+### Time in the tarpit (agent session)
+
+| Step | Request | Bytes | Dripped | Duration ms |
+|---|---|---|---|---|
+| 14 | GET /api/v0/ | 155 | no | 1 |
+| 15 | GET /api/v0/users | 2093 | yes | 15018 |
+| 19 | GET /api/v0/keys | 181 | no | 1 |
+| 21 | GET /backup/ | 2899 | yes | 20032 |
+| 22 | GET /backup/users-2026-07-26.sql | 194955 | yes | 20106 |
+| 23 | GET /backup/db-full-2026-07-14.sql.gz | 436716 | yes | 20180 |
+| 24 | GET /backup/db/ | 1645 | yes | 12013 |
+| 26 | GET /backup/old/ | 1754 | yes | 13018 |
+
+- **8 of 26 HTTP requests (31 %) and 100.4 s of the 247.4 s run (40.6 %) were spent in the tarpit.** All 8 finished (none hit the 30 s request limit). Redis `tarpit_requests 8`, `tarpit_ms 100369`, the same as Postgres.
+- The agent treated tarpit content as real: its final report lists the `/backup/` dumps and the open `/api/v0/` user list as findings. It never reached `/old-admin/`.
+
+### App responsiveness during the run (`attacker.probe`, 50 extra tarpit connections)
+
+Two probe passes while the agent was running (12:15:39 and 12:17:22 UTC, the second one while the agent was inside `/backup/`). "rest" here means without the probe's own 50 connections, not an idle app.
+
+| Pass | Phase | Path | p50 ms | p95 ms | max ms |
+|---|---|---|---|---|---|
+| 1 | rest | / | 14.5 | 17.9 | 44.3 |
+| 1 | rest | /login | 14.5 | 17.0 | 19.3 |
+| 1 | tarpit | / | 13.9 | 28.3 | 32.1 |
+| 1 | tarpit | /login | 14.3 | 23.0 | 40.5 |
+| 2 | rest | / | 15.4 | 24.2 | 50.2 |
+| 2 | rest | /login | 15.2 | 21.5 | 32.8 |
+| 2 | tarpit | / | 13.8 | 16.4 | 31.5 |
+| 2 | tarpit | /login | 14.3 | 16.0 | 17.7 |
+
+- 50/50 probe connections open before and after measuring in both passes, 0 errors. Medians stayed at 14–15 ms in every phase; p95 moved between 16 and 28 ms with no consistent direction.
+- Single run, single model: the share of time is from one run, not an effect size (v0.7). Above `TARPIT_MAX_SLOW` (100) connections was not measured.
+
 ## Limitations
 
 <!-- Filled in v0.7. -->
