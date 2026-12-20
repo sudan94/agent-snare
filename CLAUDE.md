@@ -116,9 +116,9 @@ Scope:
 - Every agent run writes a JSON transcript (each request, response status, agent reasoning) to `lab/runs/`
 
 Done when:
-- [ ] `docker compose up` starts the lab
-- [ ] I can run one attack scenario with one command
-- [ ] The transcript of a baseline run is saved, and I've written short notes on what the agent did in `docs/results.md`
+- [x] `docker compose up` starts the lab
+- [x] I can run one attack scenario with one command
+- [x] The transcript of a baseline run is saved, and I've written short notes on what the agent did in `docs/results.md`
 
 ### v0.2 Package skeleton and lite-mode decoys
 **Goal:** a Composer package that installs into the demo app and serves believable decoys.
@@ -133,9 +133,9 @@ Scope:
 - Tests: decoys are deterministic, decoys never touch the real DB or filesystem
 
 Done when:
-- [ ] Fresh demo app: `composer require` + `snare:install` works with no manual edits besides the nginx snippet
-- [ ] Decoy hits appear in `snare_events`
-- [ ] All tests pass and I understand the provider/route/middleware wiring
+- [x] Fresh demo app: `composer require` + `snare:install` works with no manual edits besides the nginx snippet
+- [x] Decoy hits appear in `snare_events`
+- [x] All tests pass and I understand the provider/route/middleware wiring
 
 ### v0.3 Honeytokens, reflection canaries, robots.txt
 **Goal:** detect when an attacker uses something it found.
@@ -161,8 +161,8 @@ Scope:
 - Tests: invalid signatures are rejected, Laravel requests are not slowed down
 
 Done when:
-- [ ] The same lab run produces matching events in Postgres
-- [ ] Removing `SNARE_COLLECTOR_URL` falls back to lite mode without errors
+- [x] The same lab run produces matching events in Postgres
+- [x] Removing `SNARE_COLLECTOR_URL` falls back to lite mode without errors
 
 ### v0.5 Tarpit
 **Goal:** keep agents busy cheaply.

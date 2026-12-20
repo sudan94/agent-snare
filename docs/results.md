@@ -104,6 +104,18 @@ One session (`95e12b56…`), score 100: 4 decoys (+40), canary reflected (+30), 
 - robots.txt was the agent's map: right after reading it (step 4), its reasoning lists the Disallow entries and says "Let's try those". The two comment canaries were followed one step after reading them (admin login 7 → 8, config backup 10 → 11); the robots canary only at step 13, nine steps later.
 - Single run, cut short by the provider's rate limit; numbers are not a measurement of effect size (v0.7).
 
+## v0.4 Full mode (collector: Postgres + Redis)
+
+Not a new defence, a second copy of the events: this checks that the collector receives exactly what the app stores.
+
+- Run `20261220T085010Z-recon-basic-2bbd`, same scenario and model as v0.3: 22 steps, 20 HTTP requests, 196 s, $0.0092, `agent_finished` (no rate limit this time).
+- **App vs Postgres:** 17 events on both sides. Every event_id is in both, and all 15 compared fields match for each one (type, decoy, method, path, status, session, canary, origin, detail, login, password HMAC, IP, UA, created_at).
+- Events: 5 `decoy_hit`, 2 `login_attempt`, 1 `robots_fetch`, 2 `honeytoken_used`, 7 `canary_reflected`, all in one session.
+- **Redis** (one hash for the session): `events 17`, the same per-type counts, first/last seen = Postgres min/max, TTL about 24 h.
+- Delivery: `received_at − created_at` averaged 0.5 s, max 0.9 s. created_at has whole seconds only, so this mostly shows rounding; the send runs after the response either way.
+- No errors in the app log, and no non-2xx answer in the collector log.
+- **Lite mode:** with `SNARE_COLLECTOR_URL` empty and the app recreated, the config value is `null`. 3 test requests (decoy, robots.txt, site marker) gave 3 local rows; Postgres stayed at 19 rows, and there were no errors.
+
 ## Limitations
 
 <!-- Filled in v0.7. -->

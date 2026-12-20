@@ -992,3 +992,14 @@
     | detection not forwarded | 1 failure |
 
   - Credential-format scan clean.
+
+## 2026-12-20 · v0.4 · Step 9: Done-when check in the lab
+
+- The user added `SNARE_SECRET` (22 characters, no CR) and `SNARE_COLLECTOR_URL` to `lab/.env`. `docker compose up -d --build`: all healthy, the event_id migration ran, both sides empty before the run.
+- Agent run `20261220T085010Z-recon-basic-2bbd`: 22 steps, 20 requests, 196 s, $0.0092, `agent_finished`.
+- **Done-when 1 (matching events in Postgres):** 17 = 17. A diff of 15 fields per event (sorted by event_id) is identical. Redis shows one session with `events 17` and the same type counts. No errors in either log.
+- **Done-when 2 (lite mode without errors):** `SNARE_COLLECTOR_URL=` (empty, as a shell override; `lab/.env` untouched) and the app recreated: config `null`; 3 requests → 3 local rows; Postgres unchanged (19); no errors in the log.
+  - The 2 extra Postgres rows (17 → 19) came from my first lite attempt. The app wasn't recreated, because the URL still came from `.env`, which I hadn't noticed had it by then. So those two hits were correctly sent in full mode.
+- `docs/results.md`: new section "v0.4 Full mode".
+- The lab was left running in full mode (`.env` value).
+- Waiting for the user to confirm the v0.4 "Done when" list.
