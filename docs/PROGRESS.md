@@ -1072,3 +1072,43 @@
     - Python: each of these makes the shared test fail: word-list order, a non-UTF-8 secret, urlsafe base64, Unicode `lower()`, a 31-character session key.
   - My first PHP drift check "passed" only because busybox `sed` doesn't support `0,/re/` and changed nothing; redone with PHP.
   - Credential-format scan clean.
+
+## 2026-12-20 · v0.5 · Step 3a: tarpit listings and API (pure)
+
+- Split announced at the start: 3a = listings + API (and `file_size()`), 3b = file bodies. Until 3b, file URLs answer 404.
+- New `services/collector/app/tarpit/pages.py`: `Tarpit(site).render(path, query) → Page(status, content_type, head, items, tail, headers)`.
+  - `/backup/`, `/old-admin/`: nginx autoindex HTML; month folders, then picked folders (≥ 2 always, so endless), files from templates with the site slug and dates.
+  - `/api/v0/`: index, `keys` (the site key, i.e. the same honeytoken as the Laravel decoys), paged collections with endless cursors, and `/{collection}/{id}` consistent with the list.
+  - Strict path rules (512 characters, plain segments, no `.`/`..`/`//`) → quick 404 that echoes nothing; 301 for a missing trailing slash; 400 for a bad cursor.
+  - Fixed `ANCHOR` date (2026-12-01) instead of "now", so pages don't change over time.
+- Two tells found by looking at real output, then fixed and tested:
+  1. File modification times unrelated to the date in the name (a `db-full-2026-02-06.sql` modified in May).
+  2. Month folders dated before their month.
+  Now: dated files → that night, month folders → within the month, monthly files → the 1st of the next month, nothing after the anchor.
+- Bug found while reading the code before testing: month folders were computed in 31-day steps, which skips November from 2026-12-01. Replaced with real month counting.
+- New `tests/test_tarpit_pages.py` (38):
+  - determinism; head + items + tail = body;
+  - a 200-step walk down the tree (≥ 2 folders at every level, over 40 levels before the path limit);
+  - every link opens, and listed sizes = `file_size`; consecutive months; month-folder dates; mtimes match names;
+  - API paging 50 pages without a repeated cursor (> 300 ids); detail = list record; keys = spec site key;
+  - odd paths; bad cursor;
+  - safety: no `://`, relative links only, every e-mail host `.internal`, no instruction-like words, pages < 16 KB, rendering with `open`/`listdir`/`scandir`/`socket` patched to fail.
+- `docs/decoy-content-spec.md`: new section "Tarpit pages".
+- Checks:
+  - 166 collector tests pass (25 skipped without Postgres/Redis/fixture).
+  - Mutation checks: 9 of 10 caught:
+
+    | Mutation | Failures |
+    |---|---|
+    | 31-day months | 1 |
+    | `..` allowed | 2 |
+    | `//` allowed | 1 |
+    | cursor not validated | 1 |
+    | next = same page | 1 |
+    | mtime ignores the name | 1 |
+    | listing size ≠ file_size | 1 |
+    | absolute hrefs | 3 |
+    | another key in `/keys` | 1 |
+
+    "Detail keyed differently" survives, but it's equivalent: the same `_record()` builds both.
+  - Credential-format scan clean.

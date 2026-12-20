@@ -131,3 +131,27 @@ The same key appears in every decoy that shows an API key. Keys from `snare:plan
 | key for `Harbor Parts Co.` | `hpc_live_BiUXctyF82Jg14r3X68F5crw43p8WPzc` |
 
 Checked by `tests/CanaryTest.php`.
+
+## Tarpit pages (collector only, v0.5)
+
+Served only by the Python collector (`services/collector/app/tarpit/pages.py`). Laravel doesn't serve them, so they aren't part of the shared fixture, but they use the same stream, keyed by the request path, so every visitor sees the same page.
+
+- **Prefixes:** `/backup/` and `/old-admin/` are nginx-autoindex-style HTML listings; `/api/v0/` is JSON. A path without the trailing slash (`/backup`) answers 301 to the slash form.
+- **Valid paths:** at most 512 characters, segments of `[A-Za-z0-9._-]{1,64}`, no `.`/`..` segments, no `//`. Anything else is a quick 404 that echoes nothing.
+- **Folders** (`children(path)`):
+  - `/backup/` starts with 3–6 consecutive month folders ending at the anchor month (`ANCHOR` = 2026-12-01).
+  - Then `int(path,"dirs.count",2,6)` folder names are picked (`dir.<i>`) from the word list for that depth: `BACKUP_TOP_DIRS` / `OLD_ADMIN_DIRS` at the top, `DEEP_DIRS` below.
+  - Every folder has at least 2 sub-folders, so the tree never ends.
+- **Files:** `int(path,"files.count",6,16)` names from templates (`file.<i>`). Dates come from `file.<i>.date`: 0–364 days before `ANCHOR`, or a day in the month when the folder is a `YYYY-MM` folder.
+  - The listed size is `file_size(path)`, an `int(path,"size",…)` with a range per extension. The file body (Step 3b) has exactly that many bytes.
+- **Modification times:**
+  - A name with a date → that day, 01:00–04:59.
+  - A month folder → a day in that month, not after `ANCHOR`.
+  - A monthly file → the 1st of the next month.
+  - Anything else → `mtime.*` labels within the year before `ANCHOR`.
+- **API:**
+  - `/api/v0/` lists the endpoints.
+  - `/api/v0/keys` shows the site's internal API key (the same honeytoken the Laravel decoys leak).
+  - `/api/v0/{users,orders,invoices,exports}?cursor=<16 hex>` returns 15–20 records and `next` = `hex(key,"next",16)`, endless.
+  - `/{collection}/{id}` returns the same record that a list page shows for that id.
+- **Drip:** each page is `head` + `items` + `tail`. The server sends `head` at once and `items` one at a time.
