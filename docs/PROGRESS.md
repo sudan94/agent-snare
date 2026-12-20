@@ -888,3 +888,36 @@
 - Note: a new secret changes every decoy, canary and the site key. Keys planted with `snare:plant` under the old secret no longer match (lab only; plant new ones).
 - The lab was left running with the temporary secret. After adding `SNARE_SECRET` to `lab/.env`, run `docker compose up -d` to recreate app and collector with it.
 - Open question: none. Laravel's collector timeout default of 3 s was accepted with the "go" (for Step 7).
+
+## 2026-12-20 · v0.4 · Step 7: Laravel event_id + collector config
+
+- New migration `database/migrations/2026_12_21_000000_add_event_id_to_snare_events.php`: `event_id` uuid, nullable, unique.
+  - Old rows keep NULL (no backfill: they were never sent); NULLs don't clash with the unique index.
+  - `down()` drops the index and the column.
+- `src/Models/SnareEvent.php`: `use HasUuids` with `uniqueIds()` returning `['event_id']`.
+  - Laravel fills it with a UUIDv7 on insert (Laravel 12 and 13 both).
+  - `id` stays an auto-increment integer: HasUuids turns incrementing off only when the primary key itself is in `uniqueIds()`.
+  - A value that is already set is kept.
+- `config/snare.php`: new top-level `collector` block (shallow merge, so apps with a published config get it):
+  - `url` = `env('SNARE_COLLECTOR_URL') ?: null` (empty = lite mode);
+  - `timeout` = 3.0 (the user's "go", see Step 5b);
+  - `queue` = false (afterResponse by default).
+- Tests:
+  - New `tests/EventIdTest.php` (7): UUIDv7 per row and distinct; id stays int and incrementing; HTTP decoy hit gets one; a preset id is kept; DB refuses a duplicate; pre-migration rows keep NULL (two NULLs allowed); rollback.
+  - `ConfigTest` +3: defaults; values from env; empty URL → null, "false" → false.
+  - `EventLoggingTest::test_a_v02_row_survives_the_v03_migration` expects the new `event_id => null` and now compares by column name: SQLite rebuilds the table on rollback, so column order isn't stable.
+- Checks:
+  - 255 tests pass on Laravel 13 (v13.48.0) and 12 (v12.77.0).
+  - Mutation checks:
+
+    | Mutation | Result |
+    |---|---|
+    | no `uniqueIds()` override (id becomes the UUID) | 22 errors + 14 failures |
+    | `id` also in `uniqueIds()` | 22 errors + 14 failures |
+    | no HasUuids | 3 errors + 1 failure |
+    | no unique index | 1 failure |
+    | empty URL kept as "" | 1 failure |
+    | timeout default 1 | 1 failure |
+
+  - Credential-format scan clean.
+- Note for Step 9: the lab image runs `migrate` at build time, so the lab needs `docker compose up -d --build app` to get the new column.

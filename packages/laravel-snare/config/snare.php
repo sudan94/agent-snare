@@ -30,6 +30,25 @@ return [
     'secret' => env('SNARE_SECRET'),
 
     /*
+    | Full mode: also send every event to the snare-collector sidecar
+    | (services/collector), signed with SNARE_SECRET. Empty url = lite mode:
+    | events stay only in this app's snare_events table, which is always written.
+    |
+    | Sending never slows a request down: by default it runs after the
+    | response is sent. With queue = true it is pushed onto the app's queue
+    | instead; only use that when a queue worker is running.
+    |
+    | timeout (seconds) must stay well above the collector's own worst case
+    | (about 1 s when its Redis is down), or events it did store would be
+    | retried as duplicates.
+    */
+    'collector' => [
+        'url' => env('SNARE_COLLECTOR_URL') ?: null,
+        'timeout' => (float) env('SNARE_COLLECTOR_TIMEOUT', 3),
+        'queue' => (bool) env('SNARE_COLLECTOR_QUEUE', false),
+    ],
+
+    /*
     | Honeytokens: fake API keys. Every key of this install starts with the
     | same prefix, which is how requests using one are recognised. null means
     | derived from APP_NAME: "Harbor Parts Co." gives "hpc_live_". A custom

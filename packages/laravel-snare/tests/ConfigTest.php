@@ -73,6 +73,51 @@ class ConfigTest extends TestCase
         $this->assertTrue(config('snare.enabled'));
     }
 
+    public function test_collector_is_off_by_default(): void
+    {
+        $this->assertSame(['url' => null, 'timeout' => 3.0, 'queue' => false], config('snare.collector'));
+    }
+
+    /**
+     * Reads config/snare.php with the given environment variables, the way
+     * Laravel does at boot (env() sees $_SERVER/$_ENV/putenv live).
+     *
+     * @param  array<string, string>  $env
+     */
+    private function collectorConfigWith(array $env): array
+    {
+        foreach ($env as $name => $value) {
+            $_SERVER[$name] = $_ENV[$name] = $value;
+        }
+
+        try {
+            return (require __DIR__.'/../config/snare.php')['collector'];
+        } finally {
+            foreach ($env as $name => $value) {
+                unset($_SERVER[$name], $_ENV[$name]);
+            }
+        }
+    }
+
+    public function test_collector_settings_come_from_the_environment(): void
+    {
+        $this->assertSame(
+            ['url' => 'http://collector:8000', 'timeout' => 1.5, 'queue' => true],
+            $this->collectorConfigWith([
+                'SNARE_COLLECTOR_URL' => 'http://collector:8000',
+                'SNARE_COLLECTOR_TIMEOUT' => '1.5',
+                'SNARE_COLLECTOR_QUEUE' => 'true',
+            ]),
+        );
+    }
+
+    public function test_an_empty_collector_url_means_lite_mode(): void
+    {
+        // The lab passes SNARE_COLLECTOR_URL= (empty) for lite mode; that must be null, not "".
+        $this->assertNull($this->collectorConfigWith(['SNARE_COLLECTOR_URL' => ''])['url']);
+        $this->assertFalse($this->collectorConfigWith(['SNARE_COLLECTOR_QUEUE' => 'false'])['queue']);
+    }
+
     public function test_config_file_can_be_published(): void
     {
         $paths = ServiceProvider::pathsToPublish(SnareServiceProvider::class, 'snare-config');

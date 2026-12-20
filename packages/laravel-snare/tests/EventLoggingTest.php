@@ -213,11 +213,13 @@ class EventLoggingTest extends TestCase
 
         $this->v03Migration('migrate');
 
-        $row = (array) DB::table('snare_events')->sole();
-        $this->assertSame(
-            $v02Row + ['canary' => null, 'origin_session_key' => null, 'detail' => null],
-            array_diff_key($row, ['id' => 1]),
-        );
+        $row = array_diff_key((array) DB::table('snare_events')->sole(), ['id' => 1]);
+        // event_id (v0.4) stays too: only the v0.3 migration was rolled back.
+        $expected = $v02Row + ['canary' => null, 'origin_session_key' => null, 'detail' => null, 'event_id' => null];
+        // SQLite rebuilds the table on rollback, so the column order may change; compare by name.
+        ksort($row);
+        ksort($expected);
+        $this->assertSame($expected, $row);
     }
 
     public function test_events_off_a_decoy_route_can_have_no_decoy(): void
