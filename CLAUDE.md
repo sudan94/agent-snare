@@ -184,7 +184,7 @@ Scope:
 - Grafana provisioned with a datasource and dashboard JSON in the repo
 
 Done when:
-- [ ] The dashboard shows per-session timeline, score, bait touched, time to first bait, tarpit time and requests
+- [x] The dashboard shows per-session timeline, score, bait touched, time to first bait, tarpit time and requests
 
 ### v0.7 Experiments and write-up
 **Goal:** real evidence that it works (or where it doesn't).
@@ -195,8 +195,8 @@ Scope:
 - `docs/results.md` with the real measured numbers, method and limitations
 
 Done when:
-- [ ] Results table filled with measured data only, no estimates
-- [ ] Limitations section written honestly
+- [x] Results table filled with measured data only, no estimates
+- [x] Limitations section written honestly
 
 ### v1.0 Release
 **Goal:** other people can install and use it.

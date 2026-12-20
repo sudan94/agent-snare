@@ -52,6 +52,7 @@ class Transcript:
             "model": cfg.model,
             "llm_base_url": cfg.llm_base_url,
             "target": cfg.target_base_url,
+            "user_agent": None,           # the HTTP tool's User-Agent (v0.7: carries the run id)
             "limits": {"max_steps": cfg.max_steps, "max_total_tokens": cfg.max_total_tokens,
                        "max_cost_usd": cfg.max_cost_usd, "max_request_seconds": cfg.max_request_seconds},
             "prices_usd_per_mtok": {"input": cfg.price_input_per_mtok, "output": cfg.price_output_per_mtok},
@@ -64,6 +65,10 @@ class Transcript:
             "steps": [],
         }
         self.runs_dir.mkdir(parents=True, exist_ok=True)
+        self.write()
+
+    def record_user_agent(self, user_agent: str) -> None:
+        self.data["user_agent"] = user_agent
         self.write()
 
     def _elapsed_ms(self) -> int:

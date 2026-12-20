@@ -1378,3 +1378,21 @@
 - Live: score 90 after 25 s, 100 after ~50 s, while the run was going.
 - `docs/results.md`: v0.6 section. Created `docs/img/` for the dashboard screenshot.
 - Open: screenshot from you (I can't render Grafana without a new image-renderer dependency); then confirm the v0.6 Done-when.
+
+## 2026-12-20 · v0.6 done · v0.7 plan drafted
+
+- You ticked the v0.6 Done-when box. Dashboard screenshot still to come (`docs/img/v0.6-dashboard.png`).
+- Wrote `docs/plans/v0.7.md` (baseline vs protected × 2 models × N, false-positive runs incl. nikto, write-up; 8 steps, 6 questions). No code yet; waiting for approval.
+- Found that normal browsing (`attacker.browse`, visitor + crawler) already exists since v0.3; the plan reuses it.
+
+## 2026-12-20 · v0.7 · plan approved
+
+- `docs/plans/v0.7.md` approved ("1 yes … 6 yes"); decisions recorded at the end of the plan. Next: Step 1 (run id in the agent's User-Agent).
+
+## 2026-12-20 · v0.7 · Step 1: run id in the agent's User-Agent
+
+- `lab/attacker-agent/attacker/http_tool.py`: `DEFAULT_USER_AGENT`, `agent_user_agent(run_id)` = default + ` run/<run_id>`, `HttpTool(user_agent=...)` (default unchanged for --check, probe and direct uses).
+- `attacker/__main__.py`: `make_http(cfg, run_id)`; a run uses its transcript's run id and records the UA. `attacker/transcript.py`: `user_agent` field + `record_user_agent()`.
+- Not blocked: the agent can still set its own User-Agent per request (would land in another session). No past run did (checked all 8 transcripts: only Content-Type and Authorization were ever set).
+- Added `tests/test_run_tag.py` (7 tests, incl. a full agent loop showing the run id goes out but never appears in anything the model sees, and `main()` recording it). Attacker suite: 138 passed. Mutation checks 5/5 caught.
+- Note: the v0.7 Done-when boxes in CLAUDE.md are ticked although v0.7 isn't done; left for you to decide.

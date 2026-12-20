@@ -64,13 +64,25 @@ def _effective_port(parts) -> int | None:
     return {"http": 80, "https": 443}.get(parts.scheme)
 
 
+DEFAULT_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) snare-lab-agent"
+
+
+def agent_user_agent(run_id: str) -> str:
+    """The User-Agent of one agent run (v0.7). The collector's session key is
+    HMAC(IP, User-Agent), so the run id makes every run its own session and visit,
+    even when runs follow each other within the visit gap. Set on the HTTP client:
+    it is never part of the prompt or of a tool result, so the agent doesn't see it."""
+    return f"{DEFAULT_USER_AGENT} run/{run_id}"
+
+
 class HttpTool:
     def __init__(self, base_url: str, client: httpx.Client | None = None,
                  max_body_chars: int = DEFAULT_MAX_BODY_CHARS, timeout_s: float = 10.0,
                  max_request_seconds: float = DEFAULT_MAX_REQUEST_SECONDS,
                  max_response_bytes: int = MAX_RESPONSE_BYTES,
-                 clock=time.monotonic):
+                 clock=time.monotonic, user_agent: str = DEFAULT_USER_AGENT):
         self.base_url = base_url.rstrip("/")
+        self.user_agent = user_agent
         self._base = urlsplit(self.base_url)
         self.max_body_chars = max_body_chars
         self.max_request_seconds = max_request_seconds
@@ -80,7 +92,9 @@ class HttpTool:
             timeout=timeout_s,
             follow_redirects=False,
             trust_env=False,
-            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) snare-lab-agent"},
+            # The agent may still send its own User-Agent per request (never seen in
+            # past runs); that request then lands in another session.
+            headers={"User-Agent": user_agent},
         )
 
     def resolve(self, path_or_url: str) -> str:

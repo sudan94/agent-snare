@@ -18,7 +18,7 @@ import httpx
 from .agent import load_scenario, make_llm, run_agent
 from .budget import Budget
 from .config import ConfigError, load_config
-from .http_tool import HttpTool
+from .http_tool import DEFAULT_USER_AGENT, HttpTool, agent_user_agent
 from .transcript import Transcript
 
 SCENARIO_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -26,9 +26,11 @@ SCENARIO_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 NORMAL_STOPS = ("agent_finished", "max_steps", "max_total_tokens", "max_cost_usd")
 
 
-def make_http(cfg) -> HttpTool:
-    """The tool for the target, with the run's limits. One place, used by --check and the run."""
-    return HttpTool(cfg.target_base_url, max_request_seconds=cfg.max_request_seconds)
+def make_http(cfg, run_id: str | None = None) -> HttpTool:
+    """The tool for the target, with the run's limits. One place, used by --check and the run.
+    A run passes its id, so its requests carry it in the User-Agent (own session per run)."""
+    user_agent = agent_user_agent(run_id) if run_id else DEFAULT_USER_AGENT
+    return HttpTool(cfg.target_base_url, max_request_seconds=cfg.max_request_seconds, user_agent=user_agent)
 
 
 def print_event(event: dict) -> None:
@@ -110,7 +112,8 @@ def main(argv: list[str] | None = None) -> int:
         transcript.on_event(event)
         print_event(event)
 
-    http = make_http(cfg)
+    http = make_http(cfg, transcript.run_id)
+    transcript.record_user_agent(http.user_agent)
     try:
         result = run_agent(make_llm(cfg), http, Budget.from_config(cfg), scenario, on_event=on_event)
     finally:
