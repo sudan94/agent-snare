@@ -857,3 +857,34 @@
   - With Redis stopped: 202 in 1029 ms; the row is in Postgres (2 rows) and "session update failed for event …" is logged.
   - Credential-format scan clean.
 - Open question for Step 7: with Redis down an intake takes about 1 s (the Redis timeout). Laravel's `snare.collector.timeout` must be clearly longer (proposal: 3 s), or it would give up and retry events that were in fact stored.
+
+## 2026-12-20 · v0.4 · Step 6: lab compose with the collector
+
+- Decision (user, 2026-12-20): `SNARE_SECRET` is **required in `lab/.env`**, one secret for app and collector.
+  - Compose stops with "set SNARE_SECRET in lab/.env" if it is missing.
+  - An empty value is not allowed on purpose: a set-but-empty env var would override the image's secret with "".
+- `lab/docker-compose.yml`:
+  - `app`:
+    - gets `SNARE_SECRET` (overrides the secret generated in the image) and `SNARE_COLLECTOR_URL` (empty = lite mode; Laravel uses it from Step 7/8);
+    - joins the new `backend` network.
+  - New `collector`:
+    - built from `../services/collector`; `DATABASE_URL`, `REDIS_URL`;
+    - `depends_on` postgres and redis `service_healthy`, `restart: unless-stopped`;
+    - healthcheck on `/health`.
+  - New `postgres` (18.7-alpine, named volume `collector-pg`, so events survive `down`; `down -v` wipes them).
+  - New `redis` (8.6.10-alpine, memory only).
+  - New network `backend` (`internal: true`): app, collector, postgres and redis only.
+- `lab/.env.example`: `SNARE_SECRET=` (with a PowerShell generator line), `SNARE_COLLECTOR_URL=http://collector:8000`, optional `COLLECTOR_DB_PASSWORD`.
+- Checks (run with a temporary secret from the shell; `lab/.env` was not touched):
+  - `docker compose config` without the secret → the error message above, for app and collector.
+  - `docker compose up -d --build --wait`: all services healthy.
+  - From the attacker container:
+    - nginx is reachable;
+    - collector, postgres and redis don't resolve;
+    - the collector's IP (172.24.0.5) can't be reached either.
+  - From the app: the collector's `/health` answers ok, and postgres is reachable.
+  - Same secret in app (`config('snare.secret')`) and collector, compared by SHA-256 prefix, never printed.
+  - `snare:check`: all decoys still served.
+- Note: a new secret changes every decoy, canary and the site key. Keys planted with `snare:plant` under the old secret no longer match (lab only; plant new ones).
+- The lab was left running with the temporary secret. After adding `SNARE_SECRET` to `lab/.env`, run `docker compose up -d` to recreate app and collector with it.
+- Open question: none. Laravel's collector timeout default of 3 s was accepted with the "go" (for Step 7).

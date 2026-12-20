@@ -3,6 +3,10 @@
 # Open:    http://localhost:8080
 # Attack:  docker compose run --rm attacker --scenario recon-basic [--check]
 # Decoys:  docker compose exec app php artisan snare:check --url=http://nginx
+# Events:  docker compose exec postgres psql -U snare -d snare -c "select type, path, created_at from snare_events"
+#
+# Needs lab/.env with SNARE_SECRET (copy .env.example): the app and the collector
+# share that one secret, so the collector can verify the app's signed events.
 
 name: agent-snare-lab
 
@@ -25,8 +29,15 @@ services:
       # laravel-snare on (default) or off for a baseline run, without rebuilding:
       #   $env:SNARE_ENABLED = "false"; docker compose up -d app
       SNARE_ENABLED: ${SNARE_ENABLED:-true}
+      # Overrides the secret the image generated at build time (real env vars win over .env).
+      # Required, never empty: an empty value would also override the image's secret.
+      SNARE_SECRET: ${SNARE_SECRET:?set SNARE_SECRET in lab/.env (see lab/.env.example)}
+      # Full mode when set (events also go to the collector); empty = lite mode.
+      SNARE_COLLECTOR_URL: ${SNARE_COLLECTOR_URL:-}
     networks:
       - lab
+      # Only to reach the collector. The attacker is not on this network.
+      - backend
 
   nginx:
     # Same Dockerfile, "web" target: nginx with the app's public/ folder baked in.
@@ -84,6 +95,62 @@ services:
     networks:
       - lab
 
+  # --- Full mode (v0.4): the collector and its stores. All on "backend" only. ---
+  collector:
+    build: ../services/collector
+    environment:
+      SNARE_SECRET: ${SNARE_SECRET:?set SNARE_SECRET in lab/.env (see lab/.env.example)}
+      DATABASE_URL: postgresql://snare:${COLLECTOR_DB_PASSWORD:-snare-lab-only}@postgres:5432/snare
+      REDIS_URL: redis://redis:6379/0
+    # The collector exits at startup if Postgres or Redis isn't ready. depends_on
+    # waits for their healthchecks; the restart policy covers later restarts of them.
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend
+
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: snare
+      # Lab only: reachable from "backend" alone, no published port. Override in lab/.env if you like.
+      POSTGRES_PASSWORD: ${COLLECTOR_DB_PASSWORD:-snare-lab-only}
+      POSTGRES_DB: snare
+    volumes:
+      # Named volume: events survive `docker compose down` (use `down -v` to wipe them).
+      - collector-pg:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "snare", "-d", "snare"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks:
+      - backend
+
+  redis:
+    image: redis:8.6.10-alpine
+    # Session state only (the history is in Postgres), so memory is enough: no snapshots.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks:
+      - backend
+
+volumes:
+  collector-pg: {}
+
 networks:
   # Normal bridge network: only nginx joins it, so your browser can reach the app.
   frontend: {}
@@ -93,3 +160,7 @@ networks:
     internal: true
   # Normal bridge network with internet access: only the egress proxy joins it.
   egress: {}
+  # internal: app <-> collector, Postgres, Redis. The attacker is not on it, so it
+  # can neither resolve nor reach them (v0.5 adds nginx here for the tarpit).
+  backend:
+    internal: true
