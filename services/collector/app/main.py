@@ -11,12 +11,13 @@ import asyncio
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from fastapi import FastAPI
 from redis.asyncio import Redis
 
 from app.api import router
+from app.retention import Retention
 from app.content.generator import Generator
 from app.content.session_key import session_key
 from app.content.site import FakeSite
@@ -75,6 +76,11 @@ def create_app(
                     pool, settings.score_weights, timedelta(minutes=settings.visit_gap_minutes)))
                 # Runs after the tarpit drain below (whose recordings still request scores), before the pool closes.
                 stack.push_async_callback(app.state.scores.drain)
+                # GDPR retention: once now, then hourly. Cancelled at shutdown before the pool closes.
+                # Uses the app's clock, so tests with a fixed clock get a fixed cutoff too.
+                retention = asyncio.create_task(Retention(
+                    pool, settings.retention_days, now=lambda: datetime.fromtimestamp(clock(), UTC)).run_forever())
+                stack.push_async_callback(_cancel, retention)
             if tarpit_recorder is None and (pool or tracker):
                 app.state.tarpit.recorder = TarpitRecorder(pool, tracker, app.state.scores)
             # Pushed last, so it runs first at shutdown: recordings finish before pool and Redis close.
@@ -111,3 +117,11 @@ def create_app(
         return {"status": "ok"}
 
     return app
+
+
+async def _cancel(task: asyncio.Task[None]) -> None:
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass

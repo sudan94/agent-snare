@@ -16,6 +16,8 @@ from app.scoring.rules import Weights
 
 MIN_SECRET_LENGTH = 16
 MAX_SCORE_WEIGHT = 100     # one rule may fill the whole score, never more
+MIN_RETENTION_DAYS = 1
+MAX_RETENTION_DAYS = 3650
 
 
 class ConfigError(RuntimeError):
@@ -50,6 +52,9 @@ class Settings:
     # Password of the dashboard's read-only Postgres login (snare_reader). Unset: the
     # role is not created or changed.
     reader_password: str | None = None
+    # GDPR: rows older than this are deleted (app/retention.py). Same variable name and
+    # range as laravel-snare, so one value in the app's .env can serve both.
+    retention_days: int = 30
 
     def __post_init__(self) -> None:
         if len(self.secret.strip()) < MIN_SECRET_LENGTH:
@@ -70,6 +75,8 @@ class Settings:
             raise ConfigError(f"SNARE_DB_READER_PASSWORD must be at least {MIN_SECRET_LENGTH} characters long.")
         if not 1 <= self.visit_gap_minutes <= 24 * 60:
             raise ConfigError("SNARE_VISIT_GAP_MINUTES must be between 1 and 1440 (one day).")
+        if not MIN_RETENTION_DAYS <= self.retention_days <= MAX_RETENTION_DAYS:
+            raise ConfigError(f"SNARE_RETENTION_DAYS must be between {MIN_RETENTION_DAYS} and {MAX_RETENTION_DAYS}.")
         _check_url(self.database_url, ("postgresql", "postgres"),
                    "DATABASE_URL must look like postgresql://user:password@host:5432/dbname.")
         _check_url(self.redis_url, ("redis", "rediss"),
@@ -81,7 +88,8 @@ class Settings:
                 f"session_ttl_seconds={self.session_ttl_seconds}, tarpit_page_seconds={self.tarpit_page_seconds}, "
                 f"tarpit_max_slow={self.tarpit_max_slow}, site_name={self.site_name!r}, key_prefix={self.key_prefix!r}, "
                 f"score_weights={self.score_weights}, visit_gap_minutes={self.visit_gap_minutes}, "
-                f"reader_password={'<hidden>' if self.reader_password else None})")
+                f"reader_password={'<hidden>' if self.reader_password else None}, "
+                f"retention_days={self.retention_days})")
 
     @property
     def safe_database_url(self) -> str | None:
@@ -109,6 +117,7 @@ class Settings:
                                      for name in Weights.names()}),
             visit_gap_minutes=_int(env, "SNARE_VISIT_GAP_MINUTES", 30),
             reader_password=env.get("SNARE_DB_READER_PASSWORD") or None,
+            retention_days=_int(env, "SNARE_RETENTION_DAYS", 30),
         )
 
 

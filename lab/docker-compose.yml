@@ -43,6 +43,7 @@ services:
       # same two values, so the tarpit shows the same company and the same key.
       APP_NAME: ${APP_NAME:-Harbor Parts Co.}
       SNARE_KEY_PREFIX: ${SNARE_KEY_PREFIX:-}
+      SNARE_RETENTION_DAYS: ${SNARE_RETENTION_DAYS:-30}
     networks:
       - lab
       # Only to reach the collector. The attacker is not on this network.
@@ -140,6 +141,7 @@ services:
       # Must match the app's (see above), or the tarpit shows another company and key.
       SNARE_SITE_NAME: ${APP_NAME:-Harbor Parts Co.}
       SNARE_KEY_PREFIX: ${SNARE_KEY_PREFIX:-}
+      SNARE_RETENTION_DAYS: ${SNARE_RETENTION_DAYS:-30}
       TARPIT_PAGE_SECONDS: ${TARPIT_PAGE_SECONDS:-20}
       TARPIT_MAX_SLOW: ${TARPIT_MAX_SLOW:-100}
       # The collector creates/updates Grafana's read-only Postgres login with this (v0.6).

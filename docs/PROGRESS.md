@@ -1525,3 +1525,12 @@
 - Migration comment updated. New `tests/PruneCommandTest.php` (15 cases); install test checks the new lines.
 - 301 PHP tests pass. Mutations 5/5 caught (boundary, single chunk, no chunking, schedule frequency, no validation).
 - Open: none.
+
+## 2026-12-21 · v1.0 · Step 2: retention, collector side
+- `app/settings.py`: `retention_days` from `SNARE_RETENTION_DAYS` (default 30, 1-3650, else the collector refuses to start). Same variable name as Laravel (changed from the plan's `RETENTION_DAYS`), so one value can serve both.
+- New `app/retention.py`: `Retention.run_once()` deletes rows older than the cutoff from `snare_events` (created_at), `tarpit_requests` (started_at), `session_scores` (visit_end), in chunks of 5000 via `ctid`; logs counts only. `run_forever()` runs at startup and then hourly; a failure is logged by type and retried next hour.
+- `app/main.py`: the lifespan starts the task when Postgres is open, using the app's injected clock; it is cancelled at shutdown before the pool closes.
+- `schema.sql` comment updated. Lab: `SNARE_RETENTION_DAYS` passed to demo-app and collector (default 30), documented in `lab/.env.example`.
+- New `tests/test_retention.py` (16 cases: setting, chunk loop, error survival, real-Postgres deletes with boundary and dashboard views, chunking, app startup wiring). 430 collector tests pass, 0 skipped. Mutations 7/7 caught.
+- Lab collector rebuilt: healthy, 141 events kept (oldest 2026-12-20). No live test with a short retention: it would delete the rows `attacker.combine` reads for v0.7.
+- Note: the lab demo app runs no Laravel scheduler, so `snare:prune` runs there only by hand. Fine for a lab; real apps need the cron entry (snare:install says so).

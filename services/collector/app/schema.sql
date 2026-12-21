@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS snare_events (
     path               varchar(2048) NOT NULL,
     status             smallint      NOT NULL CHECK (status BETWEEN 100 AND 599),
     -- Text, not inet: the collector stores what Laravel saw, it doesn't re-judge it.
-    -- Personal data (GDPR): retention and deletion arrive in v1.0.
+    -- Personal data (GDPR): deleted after SNARE_RETENTION_DAYS (app/retention.py).
     ip                 varchar(45),
     user_agent         varchar(1000),
     session_key        char(32),
