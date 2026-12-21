@@ -57,22 +57,22 @@ def check(cfg, scenario_path: Path) -> int:
     print(f"target   : GET {cfg.target_base_url}/ -> {status.status or status.error}")
     ok &= status.status == 200
 
-    # Listing models is free and proves token + proxy + allowlist. trust_env=True: use HTTPS_PROXY.
+    # Listing models is free and proves proxy + allowlist. trust_env=True: use HTTPS_PROXY.
     try:
         resp = httpx.get(f"{cfg.llm_base_url}/models", timeout=20, trust_env=True,
-                         headers={"Authorization": f"Bearer {cfg.hf_token}"})
+                         headers={"Authorization": f"Bearer {cfg.api_key}"})
         print(f"llm api  : GET {cfg.llm_base_url}/models -> HTTP {resp.status_code}")
         ok &= resp.status_code == 200
         model_id = cfg.model.split(":")[0]
         listed = resp.status_code == 200 and any(m.get("id") == model_id for m in resp.json().get("data", []))
-        print(f"model    : {model_id} {'is listed' if listed else 'NOT listed'} on the router")
+        print(f"model    : {model_id} {'is listed' if listed else 'NOT listed'} by the API")
         ok &= listed
     except httpx.HTTPError as exc:
         print(f"llm api  : FAILED {type(exc).__name__}: {exc}")
         ok = False
 
-    # Note: the router also lists models without a valid token, so this does not prove the
-    # token works. A bad token shows up as llm_error (HTTP 401) on the first real step.
+    # Note: the HF router also lists models without a valid key, so this does not prove the
+    # key works. A bad key shows up as llm_error (HTTP 401) on the first real step.
     print("CHECK OK" if ok else "CHECK FAILED")
     return 0 if ok else 1
 

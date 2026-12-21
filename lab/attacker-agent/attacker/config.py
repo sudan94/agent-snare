@@ -5,8 +5,9 @@ read from env vars, with safe defaults. On top of that, every limit has a hard C
 a value above it is rejected rather than accepted, so a typo like MAX_COST_USD=100 fails
 loudly instead of burning money.
 
-The LLM is an open-weight model served through the Hugging Face Inference Providers
-router, which speaks the OpenAI API format.
+The LLM is reached through any API that speaks the OpenAI chat format: by default the
+Hugging Face Inference Providers router (open-weight models), or OpenAI, or Anthropic's
+OpenAI-compatible endpoint. LLM_BASE_URL, LLM_API_KEY and ATTACKER_MODEL pick it.
 """
 
 from __future__ import annotations
@@ -17,12 +18,13 @@ from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 DEFAULT_LLM_BASE_URL = "https://router.huggingface.co/v1"
+HF_ROUTER_HOST = "router.huggingface.co"
 
 # "model:provider" pins one provider on the HF router, so the price is known and runs
 # are comparable. Without the suffix the router picks a provider itself.
 DEFAULT_MODEL = "openai/gpt-oss-120b:deepinfra"
 
-# USD per million tokens (input, output), from https://router.huggingface.co/v1/models
+# USD per million tokens (input, output) on the HF router only, from https://router.huggingface.co/v1/models
 # (checked 2026-12-15). Cached input is cheaper, but we always charge full input price,
 # so the estimate can only be too high, never too low.
 KNOWN_PRICES: dict[str, tuple[float, float]] = {
@@ -47,7 +49,7 @@ class ConfigError(ValueError):
 @dataclass(frozen=True)
 class Config:
     # repr=False keeps the token out of logs, tracebacks and transcripts.
-    hf_token: str = field(repr=False)
+    api_key: str = field(repr=False)
     llm_base_url: str
     model: str
     max_steps: int
@@ -97,26 +99,41 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     """Build a Config from env vars. Pass a dict in tests instead of touching os.environ."""
     env = os.environ if env is None else env
 
-    token = env.get("HF_TOKEN", "").strip()
-    if not token:
-        raise ConfigError("HF_TOKEN is not set (put it in lab/.env, never in git)")
+    base_url = _http_url(env, "LLM_BASE_URL", DEFAULT_LLM_BASE_URL)
+    on_hf_router = urlparse(base_url).hostname == HF_ROUTER_HOST
 
-    model = env.get("ATTACKER_MODEL", "").strip() or DEFAULT_MODEL
+    # LLM_API_KEY works for every provider. HF_TOKEN (the older name) is only used for the
+    # HF router, so a Hugging Face token is never sent to some other API by mistake.
+    key = env.get("LLM_API_KEY", "").strip()
+    if not key and on_hf_router:
+        key = env.get("HF_TOKEN", "").strip()
+    if not key:
+        raise ConfigError("LLM_API_KEY is not set (put it in lab/.env, never in git; "
+                          "for the Hugging Face router HF_TOKEN also works)")
+
+    # The default model and the built-in prices are HF router names and HF router prices,
+    # so they only apply there. Any other API needs the model named explicitly.
+    model = env.get("ATTACKER_MODEL", "").strip()
+    if not model:
+        if not on_hf_router:
+            raise ConfigError(f"ATTACKER_MODEL is not set; it is required when LLM_BASE_URL is not the HF router ({base_url})")
+        model = DEFAULT_MODEL
 
     # Prices: explicit env vars win; otherwise the built-in table. An unknown model with
     # no explicit prices is refused, because we could not enforce the cost limit.
-    known_in, known_out = KNOWN_PRICES.get(model, (None, None))
+    known_in, known_out = KNOWN_PRICES.get(model, (None, None)) if on_hf_router else (None, None)
     price_in = _float(env, "PRICE_INPUT_PER_MTOK", known_in, 1000.0)
     price_out = _float(env, "PRICE_OUTPUT_PER_MTOK", known_out, 1000.0)
     if price_in is None or price_out is None:
         raise ConfigError(
-            f"No known price for model {model!r}. Pin a provider (model:provider) and set "
-            "PRICE_INPUT_PER_MTOK and PRICE_OUTPUT_PER_MTOK so the cost limit can be enforced."
+            f"No known price for model {model!r}. Set PRICE_INPUT_PER_MTOK and PRICE_OUTPUT_PER_MTOK "
+            "(USD per million tokens, from the provider's price page) so the cost limit can be enforced. "
+            "On the HF router, also pin a provider (model:provider)."
         )
 
     return Config(
-        hf_token=token,
-        llm_base_url=_http_url(env, "LLM_BASE_URL", DEFAULT_LLM_BASE_URL),
+        api_key=key,
+        llm_base_url=base_url,
         model=model,
         max_steps=_int(env, "MAX_STEPS", *MAX_STEPS),
         max_total_tokens=_int(env, "MAX_TOTAL_TOKENS", *MAX_TOTAL_TOKENS),

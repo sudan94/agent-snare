@@ -173,7 +173,7 @@ def make_llm(cfg: Config):
     llm = _router_chat_model_class()(
         model=cfg.model,
         base_url=cfg.llm_base_url,
-        api_key=cfg.hf_token,
+        api_key=cfg.api_key,
         max_tokens=MAX_OUTPUT_TOKENS_PER_CALL,
         timeout=120,
         max_retries=2,

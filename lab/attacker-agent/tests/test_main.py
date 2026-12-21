@@ -15,9 +15,10 @@ def test_missing_scenario_lists_available_ones(tmp_path, capsys):
 
 def test_missing_token_is_a_config_error(tmp_path, capsys, monkeypatch):
     monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
     (tmp_path / "s.md").write_text("x", encoding="utf-8")
     assert main(["--scenario", "s", "--scenarios-dir", str(tmp_path)]) == 2
-    assert "HF_TOKEN" in capsys.readouterr().err
+    assert "LLM_API_KEY" in capsys.readouterr().err
 
 
 def test_the_target_tool_gets_the_configured_request_limit():

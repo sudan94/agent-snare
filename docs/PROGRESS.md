@@ -1453,3 +1453,17 @@
 - Cause checked with one tiny request per model: the router says "openai/gpt-oss-120b is temporarily rate-limited upstream" for provider DeepInfra. Not our account: Llama on DeepInfra answers 200, gpt-oss through another provider answers 200.
 - Running now: Llama rounds 3-5 only (`--model meta-llama/Llama-3.3-70B-Instruct:deepinfra --first-round 3 --budget 2.83`).
 - Open question: gpt-oss rounds 3-5: wait for DeepInfra, or switch to another provider of the same model (e.g. coreweave $0.03/$0.17 per M tokens)?
+
+## 2026-12-21 · v0.7 · Step 5 (continued) · Llama rounds 3-5 interrupted
+- `matrix-20261221T081518Z`: run 1 (Llama baseline r3) OK, $0.0030. Run 2 (Llama protected r3) killed at step 6 (exit 137) because the whole lab was stopped by hand (Docker needed for another container). Real cost of that run $0.0021; the matrix counted the $1.00 worst case because the transcript has no totals. Run is incomplete and excluded.
+- Lab started again with `docker compose up -d`; all services up, collector healthy.
+- Still to run: Llama r3 protected + rounds 4-5; gpt-oss rounds 3-5 (DeepInfra question still open).
+
+## 2026-12-21 · lab (outside the v0.7 scope, agreed) · LLM provider step A · one key name for every provider
+- Goal (agreed in chat): a contributor can try one attack run with the key they already have (Hugging Face, OpenAI or Anthropic's OpenAI-compatible endpoint) by setting three lines in `lab/.env`. No new dependency, no provider abstraction, the package is untouched.
+- `config.py`: `LLM_API_KEY` is the key setting; `HF_TOKEN` still works, but only when `LLM_BASE_URL` is the HF router (a Hugging Face token is never sent to another API). Default model and built-in prices apply only on the HF router; any other API needs `ATTACKER_MODEL` and both `PRICE_*` values, or the agent refuses to start. Field `hf_token` renamed `api_key`.
+- `__main__.py` (`--check`), `agent.py`: use `api_key`; messages say "API" instead of "router".
+- Tests: 6 new in `test_config.py`; `test_main.py` checks the new message. Attacker suite 223 passed. Mutation checks 5/5 caught.
+- With the defaults nothing changes, so the remaining v0.7 runs stay comparable.
+- Next: step B (`squid.conf` allows `api.openai.com` and `api.anthropic.com`; `.env.example` gets one block per provider; README line; test with one cheap OpenAI run).
+- Open: Anthropic's endpoint is untested until someone runs it with a Claude key; `--check` lists models with a Bearer header, which Anthropic may not accept.
