@@ -1,0 +1,54 @@
+# Mirror packages/laravel-snare/ into the read-only repo sudan94/laravel-snare,
+# which is what Packagist reads (it needs composer.json at a repo root).
+#
+#   push to main   -> split repo's main gets the package's new commits
+#   tag v1.2.3     -> split repo gets the same tag on the matching commit,
+#                     and Packagist publishes version 1.2.3
+#
+# `git subtree split` rewrites the history of that one folder into commits that
+# have it as their root. The result is the same every time for the same input,
+# so each run only adds commits: the push is a normal fast-forward, never forced.
+# An existing tag is never overwritten either (the push fails instead).
+#
+# Needs the secret SPLIT_TOKEN: a fine-grained token with "Contents: read and
+# write" on sudan94/laravel-snare only.
+name: split
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+# One split at a time, in order: a tag push must not overtake the main push before it.
+concurrency:
+  group: split
+  cancel-in-progress: false
+
+jobs:
+  split:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The split needs the whole history, not just the last commit.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Split packages/laravel-snare
+        run: git subtree split --prefix=packages/laravel-snare -b split
+
+      - name: Push to sudan94/laravel-snare
+        env:
+          SPLIT_TOKEN: ${{ secrets.SPLIT_TOKEN }}
+        run: |
+          # GitHub replaces the secret's value with *** wherever it would appear in the log.
+          remote="https://x-access-token:${SPLIT_TOKEN}@github.com/sudan94/laravel-snare.git"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            git push "$remote" "split:refs/tags/${GITHUB_REF_NAME}"
+          else
+            git push "$remote" "split:refs/heads/main"
+          fi

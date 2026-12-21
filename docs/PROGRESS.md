@@ -1541,3 +1541,21 @@
 - `CHANGELOG.md` lives in the package folder instead of the repo root (plan said root), so it reaches the split repo and Packagist.
 - `composer validate --strict`: valid. `composer archive`: only src, config, database, resources, composer.json, README, CHANGELOG, LICENSE; without `.gitattributes` tests and phpunit.xml appear (so the file does the work). 301 PHP tests pass.
 - Open: the author name in composer.json is "sudan94"; change it if you want your real name shown on Packagist. The root README still describes the path-repository install; updated in Step 6.
+
+## 2026-12-21 · v1.0 · Step 4: CI
+- Checked versions today: PHP 8.6.1 is current (8.3-8.6 supported), Laravel 13 newest (12 security-only until 2027-02), Python 3.15 newest; collector and attacker images run 3.14.11. User chose PHP 8.3-8.6 x Laravel 12/13 and Python 3.12 + 3.14.
+- New `.github/workflows/tests.yml` (push to main, pull requests; `contents: read`; concurrency cancels older runs):
+  - `php`: 8 jobs; setup-php with Composer 2.11.3, pins `laravel/framework` and the matching Testbench (12 -> ^10.14, 13 -> ^11.4) with `--no-update`, then `composer update`; `composer validate --strict` runs first; phpunit.
+  - `collector`: Python 3.12/3.14, Postgres 18.7 and Redis 8.6.10 service containers (same images as the lab), shared fixture via `SNARE_SHARED_VECTORS`; fails if any test is skipped.
+  - `attacker`: Python 3.12/3.14, pytest (no network, no cost).
+  - Actions pinned by commit: checkout v7.0.1 `3d3c42e5…`, setup-python v7.1.0 `6d4fd22b…`, setup-php 2.41.0 `c91f2a26…`.
+- Checked locally: YAML parses; Laravel 12.77 + Testbench 10.15 on PHP 8.4: 301 pass; Python 3.12.16: collector 430 pass (with Postgres/Redis, 0 skipped), attacker 234 pass. PHP 8.3/8.5/8.6 not run locally: first seen in CI.
+- Open: green run on GitHub and the deliberate red run (user pushes).
+
+## 2026-12-21 · v1.0 · Step 5: publishing workflows
+- User created `sudan94/laravel-snare` (empty) and the `SPLIT_TOKEN` secret (fine-grained, Contents read/write on that repo only).
+- New `.github/workflows/split.yml`: on push to main and on tags `vX.Y.Z`, `git subtree split --prefix=packages/laravel-snare` (full-history checkout), then a normal push to the split repo's main, or the tag on the split commit. Never forced; an existing tag is not overwritten. Runs one at a time, in order.
+- New `.github/workflows/collector-image.yml`: on tags `vX.Y.Z`, `docker build` with OCI labels (source links the GHCR package to the repo), start-up check against Postgres/Redis service containers (`/health` within 30 s), then `docker push ghcr.io/sudan94/snare-collector:X.Y.Z` and `:latest` with GITHUB_TOKEN (`packages: write`). Plain docker, no third-party actions.
+- Checked locally: split in a throwaway clone gives 28 commits with composer.json at the root, the same commit on a second run (so pushes fast-forward). Image build + start-up check with the same commands: labels set, /health ok after 3 s.
+- Not testable before push: the split push itself (runs on the next push to main), the GHCR push (runs on the first tag).
+- Known, left as is: the collector image also contains its tests and pytest (as since v0.4).

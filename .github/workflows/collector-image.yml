@@ -1,0 +1,82 @@
+# On a release tag (v1.2.3): build the collector image, check that it starts,
+# then push ghcr.io/sudan94/snare-collector:1.2.3 and :latest.
+#
+# Plain docker commands, no third-party actions. Tag only commits where the
+# tests workflow is green: this workflow does not run the test suites again.
+#
+# GITHUB_TOKEN can push to this repo's own packages (permissions below). After
+# the first push, set the package to public once in its settings on GitHub.
+name: collector-image
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # For the start-up check: the collector refuses to start without Postgres and Redis.
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_USER: snare
+          POSTGRES_PASSWORD: snare-ci-only
+          POSTGRES_DB: snare
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U snare -d snare"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:8.6.10-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      IMAGE: ghcr.io/sudan94/snare-collector
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          # The source label links the package on GHCR to this repository.
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.version=$version" \
+            --label "org.opencontainers.image.licenses=MIT" \
+            -t "$IMAGE:$version" -t "$IMAGE:latest" services/collector
+
+      # Start the image as a user would (it creates its tables at startup) and ask /health.
+      # The secret here is a throwaway value for this check only.
+      - name: Start-up check
+        run: |
+          docker run -d --name collector --network host \
+            -e SNARE_SECRET=ci-startup-check-only-0123456789 \
+            -e DATABASE_URL=postgresql://snare:snare-ci-only@localhost:5432/snare \
+            -e REDIS_URL=redis://localhost:6379/0 \
+            "$IMAGE:$VERSION"
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then echo; docker rm -f collector; exit 0; fi
+            sleep 1
+          done
+          docker logs collector
+          exit 1
+
+      - name: Push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:latest"
+          docker logout ghcr.io

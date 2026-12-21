@@ -1,0 +1,147 @@
+# All test suites on every push to main and every pull request.
+#
+# Actions are pinned to a full commit hash, not a tag: a tag can be moved to
+# other code later, a commit cannot. The comment names the release it was.
+# To update one: look up the new release's commit and replace both.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Read the code, nothing else. No secrets are used here, so pull requests from
+# forks run with the same (lack of) rights.
+permissions:
+  contents: read
+
+# A new push to the same branch or PR cancels the run still going for the old one.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  php:
+    name: PHP ${{ matrix.php }} / Laravel ${{ matrix.laravel }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      # Report every combination, not just the first failure.
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4', '8.5', '8.6']
+        laravel: ['12', '13']
+        include:
+          # Each Laravel major has its own Testbench major.
+          - laravel: '12'
+            testbench: '^10.14'
+          - laravel: '13'
+            testbench: '^11.4'
+    defaults:
+      run:
+        working-directory: packages/laravel-snare
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ matrix.php }}
+          # Same Composer as Dockerfile.test. Tests use SQLite in memory (phpunit.xml).
+          tools: composer:2.11.3
+          extensions: pdo_sqlite
+          coverage: none
+
+      # Before the next step edits composer.json (only in this job's checkout).
+      - run: composer validate --strict
+
+      # A library has no composer.lock: pin this job's Laravel major, then resolve
+      # the newest versions composer.json allows, as an app installing it would.
+      - name: Install dependencies
+        run: |
+          composer require --no-update --no-interaction "laravel/framework:^${{ matrix.laravel }}.0"
+          composer require --dev --no-update --no-interaction "orchestra/testbench:${{ matrix.testbench }}"
+          composer update --prefer-dist --no-interaction --no-progress
+
+      - run: vendor/bin/phpunit
+
+  collector:
+    name: collector / Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The lowest version pyproject.toml allows, and the one the image runs.
+        python: ['3.12', '3.14']
+    # Same images as the lab and compose.test.yml. The password is test-only:
+    # the database lives in this job and disappears with it.
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_USER: snare
+          POSTGRES_PASSWORD: snare-test-only
+          POSTGRES_DB: snare_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U snare -d snare_test"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:8.6.10-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgresql://snare:snare-test-only@localhost:5432/snare_test
+      TEST_REDIS_URL: redis://localhost:6379/0
+      # The fixture laravel-snare commits: Python must produce exactly the same content.
+      SNARE_SHARED_VECTORS: ${{ github.workspace }}/packages/laravel-snare/tests/fixtures/content-vectors.json
+    defaults:
+      run:
+        working-directory: services/collector
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - run: pip install ".[test]"
+
+      # The Postgres, Redis and shared-fixture tests skip themselves when their
+      # setting is missing. Here they must all run: any skip fails the job, so a
+      # broken setting can't turn into a green run with half the tests left out.
+      - name: Tests (no skips allowed)
+        run: |
+          set -o pipefail
+          python -m pytest -q -rs -p no:warnings | tee pytest.out
+          if grep -q "skipped" pytest.out; then echo "::error::tests were skipped"; exit 1; fi
+
+  attacker:
+    name: attacker agent / Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.14']
+    defaults:
+      run:
+        working-directory: lab/attacker-agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - run: pip install ".[test]"
+      # No network, no LLM, no cost: the model and HTTP are faked in these tests.
+      - run: python -m pytest -q
