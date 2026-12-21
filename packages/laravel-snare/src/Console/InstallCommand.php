@@ -51,10 +51,26 @@ class InstallCommand extends Command
         }
 
         $this->printNginxSnippet();
+        $this->printRetention();
 
         $this->components->info('laravel-snare is installed. Run `php artisan snare:check` once the app is behind its web server.');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Retention only happens if the app runs Laravel's scheduler, which many
+     * apps never set up. Say so at install time instead of failing silently.
+     */
+    private function printRetention(): void
+    {
+        $days = PruneCommand::retentionDays(config('snare.retention_days'));
+
+        $this->newLine();
+        $this->line($days === null
+            ? 'SNARE_RETENTION_DAYS is invalid (1 to 3650 allowed): snare:prune will refuse to run until it is fixed.'
+            : "Events (they hold IP addresses) are deleted after {$days} days by `php artisan snare:prune`, scheduled daily.");
+        $this->line('That needs Laravel\'s scheduler: a cron entry running `php artisan schedule:run` every minute.');
     }
 
     /**

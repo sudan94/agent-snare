@@ -5,6 +5,7 @@ namespace AgentSnare\LaravelSnare;
 use AgentSnare\LaravelSnare\Console\CheckCommand;
 use AgentSnare\LaravelSnare\Console\InstallCommand;
 use AgentSnare\LaravelSnare\Console\PlantCommand;
+use AgentSnare\LaravelSnare\Console\PruneCommand;
 use AgentSnare\LaravelSnare\Console\SessionsCommand;
 use AgentSnare\LaravelSnare\Content\Canary;
 use AgentSnare\LaravelSnare\Content\Generator;
@@ -12,6 +13,7 @@ use AgentSnare\LaravelSnare\Decoys\FakeSite;
 use AgentSnare\LaravelSnare\Http\Middleware\DetectSnareTokens;
 use AgentSnare\LaravelSnare\Routing\DecoyRoutes;
 use AgentSnare\LaravelSnare\Support\SessionKey;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Support\ServiceProvider;
 
@@ -98,7 +100,15 @@ class SnareServiceProvider extends ServiceProvider
 
         if ($this->app->runningInConsole()) {
             // Artisan commands are only needed on the CLI; web requests skip this.
-            $this->commands([InstallCommand::class, CheckCommand::class, PlantCommand::class, SessionsCommand::class]);
+            $this->commands([InstallCommand::class, CheckCommand::class, PlantCommand::class, PruneCommand::class, SessionsCommand::class]);
+
+            // GDPR retention. The Schedule is only built when the app runs
+            // `schedule:run` / `schedule:list`, so this callback costs nothing
+            // otherwise. Deleting is idempotent, so two servers running it at
+            // once is harmless: no onOneServer() (that needs a lock-capable cache).
+            $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
+                $schedule->command(PruneCommand::class)->daily();
+            });
 
             // php artisan vendor:publish --tag=snare-config
             $this->publishes([

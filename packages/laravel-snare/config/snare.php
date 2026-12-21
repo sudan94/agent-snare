@@ -30,6 +30,15 @@ return [
     'secret' => env('SNARE_SECRET'),
 
     /*
+    | GDPR: events hold IP addresses and user agents (personal data), so they
+    | are deleted after this many days (1 to 3650). `php artisan snare:prune`
+    | does it and the package schedules it daily, which only runs if your app
+    | runs Laravel's scheduler (`php artisan schedule:run` every minute).
+    | An invalid value deletes nothing and the command fails, so you notice.
+    */
+    'retention_days' => env('SNARE_RETENTION_DAYS', 30),
+
+    /*
     | Full mode: also send every event to the snare-collector sidecar
     | (services/collector), signed with SNARE_SECRET. Empty url = lite mode:
     | events stay only in this app's snare_events table, which is always written.

@@ -1511,3 +1511,17 @@
 - Manual report check: automatic check finds decoy values; 2 reports name the secrets without values (counted by hand, stated in the text). 2 gpt-oss protected runs wrote no report (step limit).
 - README "Results so far" and "Limitations" updated with the v0.7 numbers and the scanner limitation.
 - v0.7 "Done when": results table with measured data only, limitations written. Waiting for the user to confirm.
+
+## 2026-12-21 · v0.7 done · v1.0 plan drafted
+- User confirmed v0.7 "Done when" (2026-12-21).
+- `docs/plans/v1.0.md` written: 7 steps (retention Laravel, retention collector, package metadata, CI, publishing workflows split + GHCR, docs, release check), user actions listed, 5 open questions (split repo vs root composer.json, drop PyPI, retention default 30 days, CI action dependencies, supported versions). Waiting for approval; no code yet.
+
+## 2026-12-21 · v1.0 · Step 1: retention, Laravel side
+- Plan approved with all five recommendations (split repo, no PyPI in v1.0, 30 days 1-3650, CI actions pinned by hash, PHP 8.3/8.4 · Laravel 12/13 · Python 3.12/3.13).
+- `config/snare.php`: `retention_days` (env `SNARE_RETENTION_DAYS`, default 30).
+- New `src/Console/PruneCommand.php` (`snare:prune`): validates 1-3650 (invalid value: deletes nothing, exit 1), deletes `snare_events` with `created_at` older than now minus N days, in chunks of 1000 ids. Honeytokens untouched.
+- `SnareServiceProvider`: registers the command and schedules it `->daily()` via `callAfterResolving(Schedule::class)`.
+- `snare:install` now prints the retention period and that Laravel's scheduler must run. `snare:check` unchanged (it checks HTTP reachability; a reminder there would only be noise).
+- Migration comment updated. New `tests/PruneCommandTest.php` (15 cases); install test checks the new lines.
+- 301 PHP tests pass. Mutations 5/5 caught (boundary, single chunk, no chunking, schedule frequency, no validation).
+- Open: none.

@@ -53,6 +53,8 @@ class InstallCommandTest extends TestCase
         $this->artisan('snare:install')
             ->expectsOutputToContain('location = /.env {')
             ->expectsOutputToContain('rewrite ^ /index.php last;')
+            ->expectsOutputToContain('deleted after 30 days by `php artisan snare:prune`, scheduled daily')
+            ->expectsOutputToContain('`php artisan schedule:run` every minute')
             ->assertSuccessful()
             ->run();
 

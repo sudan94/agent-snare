@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * One row per request that touched a decoy.
- * IP addresses are personal data (GDPR): automatic deletion arrives in v1.0.
+ * IP addresses are personal data (GDPR): snare:prune deletes old rows (v1.0).
  */
 return new class extends Migration
 {
