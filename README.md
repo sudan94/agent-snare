@@ -83,7 +83,7 @@ Design rules the project sticks to:
 
 ## Requirements
 
-- PHP 8.3+ and Laravel 12 or 13
+- PHP 8.3+ and Laravel 12 or 13 (tested on PHP 8.3 to 8.6; Laravel 12 itself does not run on PHP 8.6)
 - Your web server must let the decoy paths reach Laravel (see the nginx snippet below)
 - Full mode only: Docker (or Python 3.12+), PostgreSQL and Redis
 

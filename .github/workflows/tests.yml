@@ -31,6 +31,12 @@ jobs:
       matrix:
         php: ['8.3', '8.4', '8.5', '8.6']
         laravel: ['12', '13']
+        exclude:
+          # Laravel 12 itself does not run on PHP 8.6: its session handlers lack
+          # create_sid(), PHP 8.6 warns when such a class loads, and Laravel turns
+          # that warning into a 500 on every request with a session. Laravel 13 has it.
+          - php: '8.6'
+            laravel: '12'
         include:
           # Each Laravel major has its own Testbench major.
           - laravel: '12'

@@ -1559,3 +1559,8 @@
 - Checked locally: split in a throwaway clone gives 28 commits with composer.json at the root, the same commit on a second run (so pushes fast-forward). Image build + start-up check with the same commands: labels set, /health ok after 3 s.
 - Not testable before push: the split push itself (runs on the next push to main), the GHCR push (runs on the first tag).
 - Known, left as is: the collector image also contains its tests and pytest (as since v0.4).
+
+## 2026-12-21 · v1.0 · Step 5 follow-up: first CI run
+- First push: `split` succeeded (laravel-snare has 28 commits, main = e018190). `tests`: 11 of 12 green; PHP 8.6 / Laravel 12 failed in `CheckCommandTest::test_all_decoys_served` (`/admin/login` HTTP 500).
+- Cause (reproduced locally on php:8.6.1-cli-alpine): Laravel 12.77's session handlers (File, Database, Array, ...) have no `create_sid()`; PHP 8.6 warns when such a class loads, Laravel's error handler turns the warning into an exception. Any Laravel 12 app on PHP 8.6 fails the same way; Laravel 13.48 has the method. Not our code.
+- Fix: CI excludes PHP 8.6 x Laravel 12 (comment says why); both READMEs say Laravel 12 does not run on PHP 8.6. 11 jobs remain: 7 PHP, 2 collector, 2 attacker.

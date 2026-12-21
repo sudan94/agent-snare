@@ -18,7 +18,8 @@ Passive only: nothing it sends tells a visitor's software to run anything or con
 
 ## Requirements
 
-PHP 8.3+, Laravel 12 or 13. Your web server must let the decoy paths reach Laravel (see nginx below).
+PHP 8.3+, Laravel 12 or 13 (tested on PHP 8.3 to 8.6; Laravel 12 itself does not run on PHP 8.6, use Laravel 13 there).
+Your web server must let the decoy paths reach Laravel (see nginx below).
 
 ## Install
 
