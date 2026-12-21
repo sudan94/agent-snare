@@ -1,0 +1,8 @@
+# What `composer require` downloads: Packagist serves a zip made by `git archive`,
+# which leaves out every path marked export-ignore. Apps need src/, config/,
+# database/, resources/, composer.json, README, CHANGELOG and LICENSE; not these.
+/tests            export-ignore
+/phpunit.xml      export-ignore
+/Dockerfile.test  export-ignore
+/.dockerignore    export-ignore
+/.gitattributes   export-ignore

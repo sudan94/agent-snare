@@ -3,7 +3,19 @@
     "description": "Deception kit for Laravel: decoy routes, honeytokens and canaries that catch AI-driven attacks.",
     "type": "library",
     "license": "MIT",
-    "keywords": ["laravel", "security", "honeypot", "deception", "decoy"],
+    "authors": [
+        {
+            "name": "sudan94",
+            "homepage": "https://github.com/sudan94"
+        }
+    ],
+    "keywords": ["laravel", "security", "honeypot", "honeytoken", "deception", "decoy", "ai-agents"],
+    "homepage": "https://github.com/sudan94/agent-snare",
+    "support": {
+        "issues": "https://github.com/sudan94/agent-snare/issues",
+        "source": "https://github.com/sudan94/agent-snare/tree/main/packages/laravel-snare",
+        "security": "https://github.com/sudan94/agent-snare/security/policy"
+    },
     "require": {
         "php": "^8.3",
         "laravel/framework": "^12.0 || ^13.0"

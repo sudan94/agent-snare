@@ -1534,3 +1534,10 @@
 - New `tests/test_retention.py` (16 cases: setting, chunk loop, error survival, real-Postgres deletes with boundary and dashboard views, chunking, app startup wiring). 430 collector tests pass, 0 skipped. Mutations 7/7 caught.
 - Lab collector rebuilt: healthy, 141 events kept (oldest 2026-12-20). No live test with a short retention: it would delete the rows `attacker.combine` reads for v0.7.
 - Note: the lab demo app runs no Laravel scheduler, so `snare:prune` runs there only by hand. Fine for a lab; real apps need the cron entry (snare:install says so).
+
+## 2026-12-21 · v1.0 · Step 3: package metadata for Packagist
+- `composer.json`: authors (sudan94, GitHub profile, no email), homepage, support links (issues, source, security policy), two more keywords. No `version` field: Packagist takes versions from tags.
+- New in `packages/laravel-snare/`: `README.md` (what Packagist shows: install, nginx, retention + cron line, commands, config), `CHANGELOG.md` (Keep a Changelog; one Unreleased section = the first release, 1.0.0), `LICENSE` (copy of the root one: the split repo only gets this folder), `.gitattributes` (export-ignore for tests, phpunit.xml, Dockerfile.test, .dockerignore, itself).
+- `CHANGELOG.md` lives in the package folder instead of the repo root (plan said root), so it reaches the split repo and Packagist.
+- `composer validate --strict`: valid. `composer archive`: only src, config, database, resources, composer.json, README, CHANGELOG, LICENSE; without `.gitattributes` tests and phpunit.xml appear (so the file does the work). 301 PHP tests pass.
+- Open: the author name in composer.json is "sudan94"; change it if you want your real name shown on Packagist. The root README still describes the path-repository install; updated in Step 6.
