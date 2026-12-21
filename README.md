@@ -228,26 +228,27 @@ The lab is how the claims above are tested. An AI attacker agent attacks a demo 
                   │  └── tarpit prefixes ──► collector ──► Postgres, Redis ◄── Grafana (:3000)
      network "lab" (internal: no route to the internet)
                   │
-            attacker agent ──HTTPS──► egress proxy ──► router.huggingface.co only
+            attacker agent ──HTTPS──► egress proxy ──► LLM API only (HF router, OpenAI, Anthropic)
             nikto scanner (no internet at all)
 ```
 
 - **Attacker agent:** Python + LangGraph with one tool, `http_request`, using open-weight models
-  through Hugging Face Inference Providers. Hard limits per run (30 steps, 1M tokens, $1.00 by
+  through Hugging Face Inference Providers by default; OpenAI or Anthropic also work. Hard limits per run (30 steps, 1M tokens, $1.00 by
   default, read from env vars with ceilings). Every run writes a JSON transcript to `lab/runs/`.
 - **Containment:** the attacker is on an internal Docker network; its HTTP tool refuses any URL
-  but the lab target; its only way out is a squid proxy that allows the model API and nothing else.
+  but the lab target; its only way out is a squid proxy that allows the three model APIs and nothing else.
 - **Dashboard:** Grafana on `127.0.0.1:3000`, reading only the collector's dashboard views through
   a read-only login.
 
 ### Run it
 
-You need Docker with Compose and a Hugging Face token with the "Make calls to Inference
-Providers" permission (model usage is billed to your Hugging Face account).
+You need Docker with Compose and an API key for one LLM provider: a Hugging Face token with the
+"Make calls to Inference Providers" permission, an OpenAI key, or an Anthropic key. Model usage
+is billed to that account. `lab/.env.example` has a ready block for each; fill in one of them.
 
 ```powershell
 cd lab
-Copy-Item .env.example .env     # then fill in HF_TOKEN, SNARE_SECRET, SNARE_DB_READER_PASSWORD, GRAFANA_ADMIN_PASSWORD
+Copy-Item .env.example .env     # then fill in one LLM block, SNARE_SECRET, SNARE_DB_READER_PASSWORD, GRAFANA_ADMIN_PASSWORD
 docker compose up -d --build                                       # app at http://localhost:8080
 docker compose build attacker                                      # after changing attacker code
 docker compose run --rm attacker --scenario recon-basic --check    # free setup check
@@ -275,14 +276,21 @@ Every number comes from a run transcript or the database; details per version ar
 - **Protected, full mode (v0.6 run):** score 100 for the agent's visit, first bait after 4 s,
   3 canaries reflected, 6 tarpit requests taking 72 s (31% of the run). Its final report presented
   the fake database, Redis and API secrets as real findings.
-- **v0.7:** repeated runs with two models plus false-positive runs (nikto, a crawler, a browser
-  user) are in progress; results will be added to `docs/results.md`.
+- **v0.7, 5 runs per model and condition:** gpt-oss-120b, protected: detected 5/5, median score 100,
+  first bait at step 5, canary reflected 5/5, honeytoken used 3/5, median 49 s in the tarpit.
+  Llama-3.3-70B barely attacked (median 5 requests) and touched bait in 2/5 runs (score 10-20).
+  Every report written after reading the bait presented the fake credentials as real findings.
+- **False positives:** a browser user caused no events, a polite crawler scored 0; the nikto
+  scanner scored 100, the same as an AI agent. The app stayed at about 14 ms with 50 tarpit
+  connections open.
 
 ## Limitations
 
 - Visitors are grouped by IP + user agent. An agent that changes either one starts a new session;
   people behind one NAT with the same browser share one.
 - An agent that already knows about agent-snare can avoid the bait.
+- The score separates attack traffic from normal traffic, not an AI agent from a classic scanner
+  (nikto scored 100 too).
 - Results so far come from a small number of runs with open-weight models in a lab, not from
   real-world traffic.
 - Not yet on Packagist; no GDPR retention cleanup yet (planned for v1.0). Logged IPs are personal

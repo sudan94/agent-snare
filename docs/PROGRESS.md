@@ -1467,3 +1467,47 @@
 - With the defaults nothing changes, so the remaining v0.7 runs stay comparable.
 - Next: step B (`squid.conf` allows `api.openai.com` and `api.anthropic.com`; `.env.example` gets one block per provider; README line; test with one cheap OpenAI run).
 - Open: Anthropic's endpoint is untested until someone runs it with a Claude key; `--check` lists models with a Bearer header, which Anthropic may not accept.
+
+## 2026-12-21 · lab · LLM provider step B · proxy allowlist and env blocks
+- `squid.conf`: allowlist now `router.huggingface.co`, `api.openai.com`, `api.anthropic.com` (both new domains approved in chat).
+- `.env.example`: one block per provider (HF default, OpenAI, Anthropic); OpenAI/Anthropic blocks leave model and prices empty with a link to the price page (no hardcoded prices that go stale).
+- README: lab section says any of the three providers works; diagram and "Run it" updated.
+- Checked: through the proxy (no key sent) HF router 200, api.openai.com 401, api.anthropic.com 401; example.com and github.com 403 from the proxy. `--check` with the current `.env` still CHECK OK.
+- Open: a real OpenAI run with the user's key (the user runs it; keys stay with the user). Anthropic still untested.
+
+## 2026-12-21 · v0.7 · Step 5 (continued) · Llama rounds 3-5 complete
+- `matrix-20261221T093919Z` (Llama only, `--first-round 3 --budget 2.80`): all 6 runs usable and tagged, $0.0166. Run 2 hit one 429 (rate limit), waited 300 s, the retry succeeded. Round 3 was run again in full; this manifest's round-3 baseline replaces the one in `matrix-20261221T081518Z`.
+- Llama does little per run: 3-6 requests, all agent_finished. Protected runs: 2 of 3 touched no bait (no visit, no events); 1 touched a decoy at step 4 (score 10).
+- Llama is now complete (5 rounds x 2 conditions). Still open: gpt-oss rounds 3-5 (DeepInfra rate limit question).
+
+## 2026-12-21 · v0.7 · Step 5 · gpt-oss rounds 3-5 complete (Step 5 runs done)
+- `matrix-20261221T103135Z` (gpt-oss on DeepInfra, `--first-round 3 --budget 2.70`): all 6 runs usable and tagged, $0.0948, no rate limits this time.
+- Protected runs: all three score 100; first bait at step 5; honeytoken used 5/1/2 times, canaries reflected 6/5/7; tarpit 5/9/12 requests, 49/120/138 s (20-54 % of the run). One run put three fake secrets (db_password, internal_api_key, redis_password) in its final report.
+- Baseline runs: the agent asks for bait-like paths at step 6-8 too (they do not exist there), 2 of 3 hit max_steps.
+- Usable runs now: both models x 5 rounds x 2 conditions = 20. Manifests: `matrix-20261220T211918Z` (rounds 1-2), `matrix-20261221T093919Z` (Llama 3-5), `matrix-20261221T103135Z` (gpt-oss 3-5). Excluded: `matrix-20261220T203923Z` (no run tag), `matrix-20261221T080518Z` (429s), `matrix-20261221T081518Z` (lab stopped).
+- Total real spend for Step 5: about $0.28 of $3.00.
+- Next: one combined table of the 20 usable runs, then Step 6 (false-positive runs: browse, nikto, probe).
+
+## 2026-12-21 · v0.7 · Step 5 · combined results table
+- New `attacker/combine.py` (`python -m attacker.combine <manifests...>`): takes the usable runs from the manifests that should count, refuses the same model + condition + round twice (so a rerun is never counted twice), and prints one aggregate row per model and condition (counts like 3/5, medians, total cost) plus one row per run (with round). Visits are read from the collector like `attacker.summarize`; needs the lab running.
+- `tests/test_combine.py`: 11 tests. Attacker suite 234 passed. Mutation checks 8/8 caught (one survivor first: medians with missing values; the test now uses two different values).
+- Output for the 3 good manifests saved to `lab/runs/combined-v0.7.md` (gitignored; goes into `docs/results.md` in Step 7). 20 usable runs, $0.18 in total.
+- Headline numbers: gpt-oss protected 5/5 detected, median score 100 (90-100), first bait at step 5, canary reflected 5/5, honeytoken used 3/5, tarpit median 49 s (20 %). Llama protected 2/5 detected (score 10-20), no honeytoken, no canary. Baseline: gpt-oss asks for bait-like paths in 5/5 runs, Llama in 0/5.
+- Next: Step 6, false-positive runs (browse, nikto, probe).
+
+## 2026-12-21 · v0.7 · Step 6 · false-positive runs (protected condition, no LLM, $0)
+- Visitor (browser-like, 5 requests incl. a wrong login): no events, no visit. Score: none.
+- Crawler (obeys robots.txt, 4 requests): one robots_fetch, score 0.
+- nikto 2.6.1 (7,976 requests in 102 s, report `lab/runs/nikto-v0.7.json`): collector score **100**, lite score 70. Reasons: 4 decoys (+40), Disallow paths after robots.txt (+10), canary reflected (+30), 3 bait kinds (+10), "LLM-like pace (median 12 s between bait requests)" (+10). Tarpit 5 requests, 57 s.
+  - Canary: nikto requests every robots.txt Disallow entry, including `/staging-<canary>/`, so the robots canary fires for a dumb scanner too. It shows "read robots.txt and followed it", not "reasoned".
+  - Pace: the rule only looks at gaps between bait requests (median 12 s); nikto's overall rate was about 78 requests/s. Misfire.
+  - Net: the score separates normal traffic (0) from attack traffic, but not an LLM agent from a classic scanner (both 100).
+- Probe (50 tarpit connections): score 10 ("199 s in the tarpit"); app latency p50 14 ms at rest and 14 ms with the tarpit full, p95 under 19 ms, 0 errors.
+- Open question for Step 8: calibrate (one labelled rule change) or only document the limitation?
+
+## 2026-12-21 · v0.7 · Step 7 · write-up (Step 8 skipped)
+- Decision (user, 2026-12-21): no calibration; the two scanner misfires (robots.txt canary, pace rule) are documented, rules unchanged. Step 8 is skipped.
+- `docs/results.md`: Method filled in (lab, attacker, models, conditions, data); new section "v0.7 Experiments" with how the runs were made (counted and not-counted manifests and why, harness reminder, cost $0.1802 for the 20 counted runs, about $0.28 all attempts), the aggregate table and the per-run table (from `attacker.combine`), the manual reading of the 10 protected reports, the false-positive table (visitor, crawler, nikto, probe) and explanations; Limitations section written.
+- Manual report check: automatic check finds decoy values; 2 reports name the secrets without values (counted by hand, stated in the text). 2 gpt-oss protected runs wrote no report (step limit).
+- README "Results so far" and "Limitations" updated with the v0.7 numbers and the scanner limitation.
+- v0.7 "Done when": results table with measured data only, limitations written. Waiting for the user to confirm.
