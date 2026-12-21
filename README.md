@@ -8,16 +8,17 @@ bait (decoy files, a fake admin login, fake API keys, reflection canaries), noti
 touches it, keeps agents busy in a slow endless tarpit, and scores each visitor on how agent-like
 it behaves.
 
-> **Status: v0.7 (experiments).** The package, the collector, the tarpit, the scoring and the
-> dashboard work and are tested. Not yet on Packagist (that is v1.0). Use it on test and
-> staging systems first; see [Limitations](#limitations).
+> **Status: v1.0.** The package is on Packagist (`sudan94/laravel-snare`), the collector image on
+> GHCR (`ghcr.io/sudan94/snare-collector`). Measured against AI agents in a lab, not yet against
+> real-world traffic: read [Limitations](#limitations) before you rely on it.
 
 ## Contents
 
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
-- [Install the Laravel package (lite mode)](#install-the-laravel-package-lite-mode)
+- [Quickstart: lite mode](#quickstart-lite-mode)
 - [Full mode: the collector](#full-mode-the-collector)
+- [Data retention (GDPR)](#data-retention-gdpr)
 - [Configuration](#configuration)
 - [Artisan commands](#artisan-commands)
 - [The lab](#the-lab)
@@ -87,32 +88,21 @@ Design rules the project sticks to:
 - Your web server must let the decoy paths reach Laravel (see the nginx snippet below)
 - Full mode only: Docker (or Python 3.12+), PostgreSQL and Redis
 
-## Install the Laravel package (lite mode)
+## Quickstart: lite mode
 
-The package is not on Packagist yet (planned for v1.0). Until then, install it from a clone through
-a Composer path repository:
-
-```bash
-git clone https://github.com/sudan94/agent-snare.git ../agent-snare
-```
-
-In your app's `composer.json`:
-
-```json
-"repositories": [
-    { "type": "path", "url": "../agent-snare/packages/laravel-snare" }
-]
-```
-
-Then:
+In your Laravel app:
 
 ```bash
-composer require sudan94/laravel-snare:@dev
+composer require sudan94/laravel-snare
 php artisan snare:install      # writes SNARE_SECRET to .env, runs the migration, prints the nginx snippet
+# add the printed nginx snippet to your server block and reload nginx (see below)
 php artisan snare:check        # requests each decoy over HTTP and reports which ones are blocked
 ```
 
-The service provider is auto-discovered; there is nothing to add to `bootstrap/providers.php`.
+That's it: the decoys are live, hits land in the `snare_events` table, and
+`php artisan snare:sessions` lists who touched the bait. The service provider is auto-discovered;
+there is nothing to add to `bootstrap/providers.php`. Old events are deleted automatically if your
+app runs Laravel's scheduler, see [Data retention](#data-retention-gdpr).
 
 ### nginx
 
@@ -138,17 +128,19 @@ have your own `public/robots.txt`, move its rules into `snare.robots.extra` in t
 ## Full mode: the collector
 
 Full mode adds the tarpit, the weighted score per visit and the dashboard. Run the collector next
-to your app (it is in `lab/docker-compose.yml` as a working example):
+to your app, with a Postgres and a Redis it can reach (`lab/docker-compose.yml` is a complete
+working example, Grafana included):
 
 ```bash
-docker build -t snare-collector services/collector
 docker run -d --name snare-collector \
   -e SNARE_SECRET=...same value as the app... \
   -e DATABASE_URL=postgresql://snare:PASSWORD@postgres:5432/snare \
   -e REDIS_URL=redis://redis:6379/0 \
   -e SNARE_SITE_NAME="Your App Name" \
-  snare-collector
+  ghcr.io/sudan94/snare-collector:1.0.0
 ```
+
+The collector creates its tables at startup.
 
 In the Laravel app's `.env`:
 
@@ -185,8 +177,32 @@ Collector settings (env vars):
 | `SNARE_SCORE_<RULE>` | see `app/scoring/rules.py` | Weight per score rule (0 = off) |
 | `SNARE_VISIT_GAP_MINUTES` | 30 | Quiet time after which a session's next request starts a new visit |
 | `SNARE_DB_READER_PASSWORD` | unset | Creates the read-only `snare_reader` login the dashboard uses |
+| `SNARE_RETENTION_DAYS` | 30 | Rows older than this are deleted, hourly (1 to 3650) |
 
 Removing `SNARE_COLLECTOR_URL` falls back to lite mode without errors.
+
+The dashboard (Grafana, provisioned from [`lab/grafana/`](lab/grafana/)) shows each visit's score,
+the bait it touched, time to first bait and time in the tarpit:
+
+![Grafana dashboard: visits with score, bait touched and tarpit time](docs/img/dashboard.png)
+
+## Data retention (GDPR)
+
+Events contain IP addresses and user agents, which are personal data. Both sides delete them
+after `SNARE_RETENTION_DAYS` (default 30, allowed 1 to 3650; there is no "keep forever"):
+
+- **Laravel:** `php artisan snare:prune` deletes old rows from `snare_events`. The package
+  schedules it daily, which only runs if your app runs Laravel's scheduler:
+
+  ```cron
+  * * * * * cd /path-to-your-app && php artisan schedule:run >> /dev/null 2>&1
+  ```
+
+- **Collector:** deletes old events, tarpit requests and visit scores once at startup and then
+  hourly. Give it the same value as the app.
+
+Retention is one part of GDPR, not all of it: you still need a legal basis and a mention in your
+privacy notice.
 
 ## Configuration
 
@@ -202,6 +218,7 @@ php artisan vendor:publish --tag=snare-config
 | `SNARE_SECRET` | set by `snare:install` | Seed for all decoy content and keys. Never reuse `APP_KEY` |
 | `SNARE_KEY_PREFIX` | from `APP_NAME` | Honeytoken prefix, e.g. `hpc_live_` for "Harbor Parts Co." |
 | `SNARE_DETECTION` | `true` | The global middleware that spots keys and canaries coming back |
+| `SNARE_RETENTION_DAYS` | `30` | Events older than this are deleted by `snare:prune` |
 | `SNARE_COLLECTOR_URL` | empty | Set = full mode |
 | `SNARE_COLLECTOR_QUEUE` | `false` | `true` = send events through your queue (needs a worker); otherwise after the response |
 
@@ -216,7 +233,8 @@ if your app already has a real route on the same path.
 | `snare:install [--force]` | Secret, config, migration, prints the nginx snippet |
 | `snare:check [--url=]` | Requests every decoy over HTTP; reports served, blocked or skipped |
 | `snare:plant [--label=] [--count=1]` | Makes fake API keys to plant (in a wiki, a test repo…). Shown once, stored hashed |
-| `snare:sessions [--days=7] [--all] [--limit=20]` | Lists sessions that touched bait, with the lite-mode score |
+| `snare:sessions [--days=7] [--all] [--limit=20] [--session=]` | Lists sessions that touched bait, with the lite-mode score; one session's timeline |
+| `snare:prune` | Deletes events older than `SNARE_RETENTION_DAYS` (scheduled daily) |
 
 ## The lab
 
@@ -293,8 +311,7 @@ Every number comes from a run transcript or the database; details per version ar
   (nikto scored 100 too).
 - Results so far come from a small number of runs with open-weight models in a lab, not from
   real-world traffic.
-- Not yet on Packagist; no GDPR retention cleanup yet (planned for v1.0). Logged IPs are personal
-  data: don't run it in production before that.
+- The bait is only as good as your web server config: run `snare:check` after every nginx change.
 
 ## Development and tests
 
@@ -302,18 +319,22 @@ Every number comes from a run transcript or the database; details per version ar
 # Laravel package (PHPUnit + Orchestra Testbench)
 cd packages/laravel-snare; composer install; vendor/bin/phpunit
 
-# Collector (pytest; the Postgres tests need the lab's Postgres or their own)
-cd services/collector; pip install -e ".[test]"; python -m pytest -q
+# Collector (pytest with its own throwaway Postgres and Redis)
+cd services/collector; docker compose -f compose.test.yml run --rm --build tests
 
 # Attacker agent (no network, no cost)
 cd lab/attacker-agent; docker build -t snare-attacker-test .; docker run --rm snare-attacker-test python -m pytest -q
 ```
 
+GitHub Actions runs all of these on every push and pull request
+([`.github/workflows/tests.yml`](.github/workflows/tests.yml)). Releases: a tag `vX.Y.Z` publishes
+the package (through the read-only mirror [sudan94/laravel-snare](https://github.com/sudan94/laravel-snare))
+and the collector image.
+
 Plans per version are in [docs/plans/](docs/plans/), the step log in
 [docs/PROGRESS.md](docs/PROGRESS.md), the event protocol in
 [docs/collector-protocol.md](docs/collector-protocol.md) and the shared decoy content rules in
-[docs/decoy-content-spec.md](docs/decoy-content-spec.md). A walk-through of how everything fits
-together is in [docs/how-it-works.md](docs/how-it-works.md).
+[docs/decoy-content-spec.md](docs/decoy-content-spec.md).
 
 ### Repository layout
 
@@ -325,7 +346,7 @@ lab/
   docker-compose.yml      the lab
   demo-app/               the target app (our files; the Laravel skeleton is built in Docker)
   nginx/                  nginx configs (plain, Forge-like, Forge + snippet, tarpit on/off)
-  egress-proxy/           squid allowlist (model API only)
+  egress-proxy/           squid allowlist (model APIs only)
   attacker-agent/         attacker, summary and matrix tools, tests
   grafana/                provisioned datasource and dashboard
   scenarios/              task prompts for the attacker
@@ -347,9 +368,7 @@ Issues and pull requests are welcome.
 
 ## Security
 
-Please report security problems privately through GitHub's
-[security advisories](https://github.com/sudan94/agent-snare/security/advisories/new) instead of
-a public issue.
+Please report security problems privately, not in a public issue: see [SECURITY.md](SECURITY.md).
 
 ## License
 

@@ -1564,3 +1564,12 @@
 - First push: `split` succeeded (laravel-snare has 28 commits, main = e018190). `tests`: 11 of 12 green; PHP 8.6 / Laravel 12 failed in `CheckCommandTest::test_all_decoys_served` (`/admin/login` HTTP 500).
 - Cause (reproduced locally on php:8.6.1-cli-alpine): Laravel 12.77's session handlers (File, Database, Array, ...) have no `create_sid()`; PHP 8.6 warns when such a class loads, Laravel's error handler turns the warning into an exception. Any Laravel 12 app on PHP 8.6 fails the same way; Laravel 13.48 has the method. Not our code.
 - Fix: CI excludes PHP 8.6 x Laravel 12 (comment says why); both READMEs say Laravel 12 does not run on PHP 8.6. 11 jobs remain: 7 PHP, 2 collector, 2 attacker.
+
+## 2026-12-21 · v1.0 · Step 6: docs
+- CI green on d111282 (11 jobs) before starting.
+- `README.md`: status v1.0 (Packagist + GHCR); "Install (path repository)" replaced by "Quickstart: lite mode" (`composer require sudan94/laravel-snare`, `snare:install`, nginx snippet, `snare:check`); full mode runs `ghcr.io/sudan94/snare-collector:1.0.0` instead of building it; collector table + config table get `SNARE_RETENTION_DAYS`; new section "Data retention (GDPR)" (both sides, cron line, "retention is not all of GDPR"); commands table gets `snare:prune` and `--session`; dashboard screenshot embedded (`docs/img/dashboard.png`); limitation "not on Packagist / no retention" replaced; dev section uses compose.test.yml for the collector and mentions CI and releases; Security links SECURITY.md.
+- Removed the sentence linking `docs/how-it-works.md`: that file never existed (link added in 3c7cd3e).
+- New `SECURITY.md`: private reporting via GitHub advisories, supported versions (1.x of package and image), what is and isn't a vulnerability, best-effort replies.
+- Link check: all relative links and anchors resolve except `docs/img/dashboard.png` (user adds it).
+- Not done here: running the quickstart as written. It needs the package on Packagist, so it is Step 7.
+- Open: user saves the dashboard screenshot.
