@@ -249,3 +249,13 @@ Two probe passes while the agent was running (12:15:39 and 12:17:22 UTC, the sec
 - **Detection needs bait to be touched.** A run that never requests a decoy leaves no event (3 of 5 Llama protected runs).
 - **"Fake secrets in report"** is automatic only when the report quotes a decoy value; reports that name the secrets without values were counted by hand (stated above).
 - **Earlier sections (v0.1-v0.6)** are single runs with one model; they show that each part works, not how often.
+
+## v1.0 release check (2026-12-21)
+
+A fresh Laravel project, set up only by following the README, in Docker (PHP 8.4.28):
+
+- `composer create-project laravel/laravel` → Laravel 13.48.0.
+- `composer require sudan94/laravel-snare` → v1.0.0 from Packagist (dist zip of the split repo). The download holds only `src`, `config`, `database`, `resources`, `composer.json`, README, CHANGELOG, LICENSE.
+- `php artisan snare:install` → secret written, config published, 3 migrations run, nginx snippet and scheduler note printed. The skeleton's `public/robots.txt` (no rules) deleted as the README says.
+- Served with `php artisan serve` (no nginx; the nginx snippet is covered by the lab): `snare:check` → all 5 decoys served. One request to `/.env` → logged, `snare:sessions` scores it 10. `schedule:list` shows `snare:prune` daily; `snare:prune` runs.
+- Full mode: `ghcr.io/sudan94/snare-collector:1.0.0` pulled without login, with Postgres 18.7 and Redis 8.6.10; healthy after 2 s. With `SNARE_COLLECTOR_URL` set, a request to `/backup.sql` produced the same event (same `event_id`) in the app's table and the collector's Postgres (`POST /v1/events` 202), scored 10.

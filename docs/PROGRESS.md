@@ -1580,3 +1580,10 @@
 - New `tests/ReadmeExamplesTest.php` (4 tests): the `created` hook sees decoy hits and planted keys, a throwing hook never breaks the response (row saved, error reported), the query example works. 305 PHP tests pass.
 - Open: maintainer guide for the user (asked for; where to put it?).
 - Private maintainer guide written for the user at `docs/private/MAINTAINER-GUIDE.md`; `docs/private/` is excluded via `.git/info/exclude` (local only, never pushed; user backs it up).
+
+## 2026-12-21 · v1.0 · Step 7: release check
+- Packagist: `sudan94/laravel-snare` v1.0.0 and dev-main, maintainer sudan94; auto-update hook set up by the user.
+- Fresh Laravel 13.48 project in Docker following only the README: `composer require sudan94/laravel-snare` (v1.0.0, no tests in the download), `snare:install`, `snare:check` all 5 served, decoy hit logged and scored, `snare:prune` scheduled daily. Full mode with the GHCR image 1.0.0 + Postgres + Redis: same event in both databases, scored. Details in `docs/results.md`.
+- Test-harness hiccup (not a package issue): my `pkill` killed `artisan serve` but left its `php -S` child, which then failed every request writing its log line; restarted cleanly.
+- All throwaway containers and the network removed. The pulled image `ghcr.io/sudan94/snare-collector:1.0.0` stays in the local Docker cache.
+- Both v1.0 "Done when" items met; waiting for the user to confirm.
