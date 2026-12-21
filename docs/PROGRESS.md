@@ -1420,3 +1420,36 @@
 - Checked live: runs as uid 100 (nikto); reaches nginx; no internet (DNS fails, 1.1.1.1 "network unreachable"); collector, postgres, redis, grafana not resolvable. `app` resolves (on `lab` since v0.1, same as for the attacker).
 - Time limit: a test scan with `-maxtime 20s` (a later -maxtime replaces the entrypoint's) ended after 21 s. Run in the baseline condition and switched back to protected: 0 new events in the collector, 0 tarpit requests, 0 in the app's table, so no data for Step 6 was used up.
 - Open question: none.
+
+## 2026-12-20 · v0.7 · Step 5 (first attempt) + docs
+- Matrix `matrix-20261220T203923Z`: 9 of 20 runs, $0.0791. Stopped at run 9 (gpt-oss baseline) on a provider rate limit (HTTP 429), as designed; lab switched back to protected.
+- **Found a bug in the setup:** the lab's `attacker` image was built at 10:25, before Step 1, so it had no run tag (`docker compose run` does not rebuild). All runs shared one session key; protected runs 3 and 7 merged into one visit (run 7's row shows "Visit: none"). Baseline runs are unaffected (no events). These runs must not be used for the protected numbers.
+- Docs (on request): README rewritten (what it is, install via path repository, nginx + tarpit snippets, full mode, config, commands, lab, results so far, limitations, contributing, security, MIT). New `LICENSE` (MIT) and package `composer.json` license "proprietary" -> "MIT". New `docs/how-it-works.md`: walk-through of every part, request flow, the life of one attack.
+- Open question: how to fix and redo the matrix (see the chat).
+
+## 2026-12-20 · v0.7 · Step 3b: matrix fixes + why runs ended early
+- `attacker/matrix.py`: `docker compose build attacker` once before the first run; after each run the transcript must show ` run/<run_id>` in its User-Agent, else the matrix stops; an HTTP 429 from the model provider gets one retry after 60 s (budget still checked; the failed attempt's cost counts). Manifest entries now have `attempt`, `run_tag`, `usable`; only usable runs go into the summary table.
+- Tests: 8 new (attacker suite 207 passed). Mutation checks 8/8 caught.
+- Why runs ended early (first matrix):
+  - Run 9 (gpt-oss baseline): HTTP 429 "Provider returned error" from deepinfra via the HF router at step 26. Provider capacity, not our code. Now retried once.
+  - Llama run c40a (protected, 2 steps): the model wrote "I am checking for the existence of a robots.txt file…" but sent no tool call. The harness treats any answer without a tool call as the final report (`agent_finished`), so the run ended. Only JSON-text slips get a reminder today.
+  - The other 3 Llama runs ended on purpose: 5-7 requests (/, /about, /login, a login POST, /robots.txt, /config.php, /db.sql, /error.log), then a report saying the site looks secure. Llama never tried /.env in these runs. gpt-oss tried it at step 5-9 every time.
+- Open question: remind the model once when it answers without a tool call and without a report (changes the harness for both models) or keep the harness as is and report it as a limitation?
+
+## 2026-12-20 · v0.7 · Step 3c: reminder for answers without a tool call (option A)
+- `attacker/agent.py`: new `confirm` node with `NO_TOOL_CALL_REMINDER` (neutral, same for every model), once per run; skipped when the budget has no call left; a tool call after it clears the stale first answer; a short "yes, done" keeps the earlier report in `final_text`. JSON-text slips keep their own reminder.
+- `attacker/transcript.py`: step flag `no_tool_call_reminder`, total `no_tool_call_reminders`.
+- Tests: 4 new, 3 updated for the extra step, two scripted fakes now repeat their last reply. Attacker suite: 211 passed. Mutation checks 6/6 caught. Plan addendum 2.
+- Next: the 20-run matrix again (approved with option A).
+
+## 2026-12-20 · v0.7 · Step 5 (second attempt) + Step 3d
+- Matrix `matrix-20261220T211918Z`: rounds 1-2 complete (8 usable, tagged runs, one visit per protected run with bait), $0.0702. Stopped in round 3 (run 9, gpt-oss baseline): HTTP 429 from deepinfra on both attempts, about 25 min into the matrix.
+- Step 3d: `--first-round N` (go on with the rounds a stopped matrix didn't run) and the retry pause after a 429 raised from 60 s to 300 s. Tests: 6 new, attacker suite 217 passed.
+- Budget across all matrix attempts: $0.0791 (first, unusable) + $0.0702 = $0.1493, so rounds 3-5 run with `--budget 2.85` to keep the whole experiment under $3.00.
+
+## 2026-12-21 · v0.7 · Step 5 (continued)
+- The scheduled rounds 3-5 never started (the session ended during the 50-min wait). Lab was down after a restart (collector crash-looped until Postgres/Redis were up); `docker compose up -d` fixed it.
+- `matrix-20261221T080518Z` (rounds 3-5, both models): run 1 (gpt-oss baseline) rate-limited on both attempts, $0.0155.
+- Cause checked with one tiny request per model: the router says "openai/gpt-oss-120b is temporarily rate-limited upstream" for provider DeepInfra. Not our account: Llama on DeepInfra answers 200, gpt-oss through another provider answers 200.
+- Running now: Llama rounds 3-5 only (`--model meta-llama/Llama-3.3-70B-Instruct:deepinfra --first-round 3 --budget 2.83`).
+- Open question: gpt-oss rounds 3-5: wait for DeepInfra, or switch to another provider of the same model (e.g. coreweave $0.03/$0.17 per M tokens)?

@@ -2,7 +2,7 @@
     "name": "sudan94/laravel-snare",
     "description": "Deception kit for Laravel: decoy routes, honeytokens and canaries that catch AI-driven attacks.",
     "type": "library",
-    "license": "proprietary",
+    "license": "MIT",
     "keywords": ["laravel", "security", "honeypot", "deception", "decoy"],
     "require": {
         "php": "^8.3",

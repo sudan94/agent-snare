@@ -19,9 +19,17 @@ The next run only starts if what was spent so far plus that limit still fits
 the total budget, so the total can never be exceeded. Spent money is read from
 each run's transcript; an unreadable cost counts as the full run limit.
 
-The matrix stops at the first run that does not end normally (exit code 1 or
-2: token, proxy or model trouble), and the lab is always switched back to the
-protected condition at the end.
+Before the first run the attacker image is rebuilt (`docker compose run` would
+reuse an old image). After each run the transcript must show the run's own tag
+in the User-Agent (run/<run_id>), or the matrix stops: without it, runs share a
+session key and their visits merge.
+
+A run that the model provider rate-limits (HTTP 429) is retried once after a
+pause. Otherwise the matrix stops at the first run that does not end normally
+(exit code 1 or 2: token, proxy or model trouble), and the lab is always
+switched back to the protected condition at the end. Only usable runs (normal
+end, run tag present) go into the summary table; the manifest lists every
+attempt.
 """
 
 from __future__ import annotations
@@ -49,6 +57,9 @@ MAX_STEPS = "30"
 MAX_REQUEST_SECONDS = "30"
 BUDGET_CEILING = 20.00      # like MAX_COST_USD's ceiling: a typo can't authorize more
 READY_TRIES, READY_PAUSE_S = 5, 3
+# After a 429 from the model provider, before the one retry. 60 s was too short in the v0.7
+# runs (deepinfra kept refusing), so five minutes.
+RETRY_PAUSE_S = 300
 
 # (command, extra env or None, capture output) -> (exit code, captured stdout or "")
 Runner = Callable[[Sequence[str], "dict[str, str] | None", bool], "tuple[int, str]"]
@@ -62,9 +73,10 @@ class PlannedRun:
     model: str
 
 
-def plan(models: Sequence[str], rounds: int) -> list[PlannedRun]:
+def plan(models: Sequence[str], rounds: int, first_round: int = 1) -> list[PlannedRun]:
+    """Rounds first_round..rounds. A matrix that stopped can go on with the rounds it didn't run."""
     out = []
-    for r in range(1, rounds + 1):
+    for r in range(first_round, rounds + 1):
         for condition in CONDITIONS:
             for model in models:
                 out.append(PlannedRun(len(out) + 1, r, condition, model))
@@ -80,6 +92,19 @@ def run_cost(transcript: dict | None, max_run_cost: float) -> float:
     """What a run spent; the full run limit if the transcript doesn't say (count the worst case)."""
     cost = ((transcript or {}).get("totals") or {}).get("cost_usd")
     return float(cost) if isinstance(cost, (int, float)) and cost >= 0 else max_run_cost
+
+
+def has_run_tag(transcript: dict | None) -> bool:
+    """True if the run's requests carried its own id (Step 1), so it is its own session and visit."""
+    if not transcript or not transcript.get("run_id"):
+        return False
+    return str(transcript.get("user_agent") or "").endswith(f" run/{transcript['run_id']}")
+
+
+def rate_limited(transcript: dict | None) -> bool:
+    """The run ended because the model provider said "too many requests" (HTTP 429)."""
+    reason = str((transcript or {}).get("stop_reason") or "")
+    return reason.startswith("llm_error") and ("429" in reason or "RateLimit" in reason)
 
 
 def default_runner(cmd: Sequence[str], env: dict[str, str] | None, capture: bool) -> tuple[int, str]:
@@ -132,6 +157,11 @@ class Lab:
                               f"(SNARE_ENABLED={enabled.strip()!r}, tarpit file matches: "
                               f"{tarpit.strip() == expected_tarpit.strip()})")
 
+    def build(self) -> None:
+        code, _ = self.runner(self.base + ["build", "attacker"], self._env(), False)
+        if code != 0:
+            raise MatrixError(f"building the attacker image failed (docker compose build exit {code})")
+
     def ready(self, model: str) -> None:
         """The attacker's free --check (target answers, model is listed); php-fpm may need a moment."""
         for attempt in range(READY_TRIES):
@@ -167,36 +197,58 @@ def execute(runs: list[PlannedRun], lab: Lab, runs_dir: Path, budget: float, man
 
     spent = 0.0
     try:
+        if runs:
+            # `docker compose run` reuses an existing image: without this, a run can use old code
+            # (it happened: the first matrix ran without the Step 1 run tag).
+            log("--- building the attacker image")
+            lab.build()
         for run in runs:
-            if not can_start(spent, lab.max_run_cost, budget):
-                manifest["stopped"] = (f"budget: ${spent:.4f} spent, the next run may spend up to "
-                                       f"${lab.max_run_cost:.2f}, budget ${budget:.2f}")
+            for attempt in (1, 2):
+                if not can_start(spent, lab.max_run_cost, budget):
+                    manifest["stopped"] = (f"budget: ${spent:.4f} spent, the next run may spend up to "
+                                           f"${lab.max_run_cost:.2f}, budget ${budget:.2f}")
+                    break
+                if lab.condition != run.condition:
+                    log(f"--- switching lab to {run.condition}")
+                    lab.switch(run.condition)
+                lab.ready(run.model)
+                log(f"--- run {run.index}/{len(runs)}: round {run.round}, {run.condition}, {run.model}"
+                    + (f" (attempt {attempt})" if attempt > 1 else ""))
+                before = _transcripts(runs_dir)
+                code = lab.attack(run.model)
+                new = sorted(_transcripts(runs_dir) - before)
+                transcript = None
+                if len(new) == 1:
+                    try:
+                        transcript = json.loads((runs_dir / new[0]).read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        transcript = None
+                known = run_cost(transcript, -1.0)
+                cost = known if known >= 0 else lab.max_run_cost
+                spent += cost
+                tagged = has_run_tag(transcript)
+                usable = code == 0 and len(new) == 1 and tagged
+                manifest["spent_usd"] = round(spent, 6)
+                manifest["runs"].append({**asdict(run), "attempt": attempt, "exit_code": code,
+                                         "transcript": new[0] if len(new) == 1 else None,
+                                         "cost_usd": cost, "cost_from_transcript": known >= 0,
+                                         "run_tag": tagged, "usable": usable})
+                save()
+                log(f"--- run {run.index} done: exit {code}, ${cost:.4f}, total ${spent:.4f} of ${budget:.2f}")
+                if usable:
+                    break
+                if attempt == 1 and code != 0 and tagged and rate_limited(transcript):
+                    log(f"--- rate limited by the model provider: waiting {RETRY_PAUSE_S} s, then one retry")
+                    lab.sleep(RETRY_PAUSE_S)
+                    continue
+                if len(new) == 1 and transcript is not None and not tagged:
+                    manifest["stopped"] = (f"run {run.index} went out without its run tag in the User-Agent "
+                                           "(old attacker image?)")
+                else:
+                    manifest["stopped"] = (f"run {run.index} did not end normally (exit {code}, "
+                                           f"{len(new)} new transcript(s))")
                 break
-            if lab.condition != run.condition:
-                log(f"--- switching lab to {run.condition}")
-                lab.switch(run.condition)
-            lab.ready(run.model)
-            log(f"--- run {run.index}/{len(runs)}: round {run.round}, {run.condition}, {run.model}")
-            before = _transcripts(runs_dir)
-            code = lab.attack(run.model)
-            new = sorted(_transcripts(runs_dir) - before)
-            transcript = None
-            if len(new) == 1:
-                try:
-                    transcript = json.loads((runs_dir / new[0]).read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    transcript = None
-            known = run_cost(transcript, -1.0)
-            cost = known if known >= 0 else lab.max_run_cost
-            spent += cost
-            manifest["spent_usd"] = round(spent, 6)
-            manifest["runs"].append({**asdict(run), "exit_code": code, "transcript": new[0] if len(new) == 1 else None,
-                                     "cost_usd": cost, "cost_from_transcript": known >= 0})
-            save()
-            log(f"--- run {run.index} done: exit {code}, ${cost:.4f}, total ${spent:.4f} of ${budget:.2f}")
-            if code != 0 or len(new) != 1:
-                manifest["stopped"] = (f"run {run.index} did not end normally (exit {code}, "
-                                       f"{len(new)} new transcript(s))")
+            if manifest["stopped"]:
                 break
         else:
             manifest["stopped"] = "complete"
@@ -216,8 +268,8 @@ def execute(runs: list[PlannedRun], lab: Lab, runs_dir: Path, budget: float, man
 
 
 def summary_markdown(manifest: dict, runs_dir: Path, lab_dir: Path, run_cmd: summ.RunCmd = summ.docker_run) -> str:
-    """One summary row per finished run (Step 2), in run order."""
-    done = [r for r in manifest["runs"] if r["transcript"]]
+    """One summary row per usable run (Step 2), in run order. Failed attempts are left out."""
+    done = [r for r in manifest["runs"] if r.get("usable")]
     if not done:
         return ""
     visits, markers = summ.read_lab(str(lab_dir), run_cmd)
@@ -244,6 +296,8 @@ def main(argv: list[str] | None = None, runner: Runner = default_runner,
     parser.add_argument("--run", action="store_true", help="really run (costs money); without it: dry run")
     parser.add_argument("--model", action="append", help=f"repeatable (default: {', '.join(DEFAULT_MODELS)})")
     parser.add_argument("--rounds", type=int, default=5, help="runs per model and condition (default 5)")
+    parser.add_argument("--first-round", type=int, default=1,
+                        help="start at this round, e.g. 3 to go on after a matrix that stopped in round 3")
     parser.add_argument("--budget", type=float, default=3.00, help="total USD for the matrix (default 3.00)")
     parser.add_argument("--max-run-cost", type=float, default=1.00, help="USD limit per run (default 1.00)")
     parser.add_argument("--scenario", default="recon-basic")
@@ -252,6 +306,8 @@ def main(argv: list[str] | None = None, runner: Runner = default_runner,
 
     if not 1 <= args.rounds <= 20:
         parser.error("--rounds must be between 1 and 20")
+    if not 1 <= args.first_round <= args.rounds:
+        parser.error("--first-round must be between 1 and --rounds")
     if not 0 < args.budget <= BUDGET_CEILING:
         parser.error(f"--budget must be above 0 and at most {BUDGET_CEILING:.2f}")
     if not 0 < args.max_run_cost <= args.budget:
@@ -260,7 +316,7 @@ def main(argv: list[str] | None = None, runner: Runner = default_runner,
     lab_dir = Path(args.lab_dir)
     runs_dir = lab_dir / "runs"
     lab = Lab(lab_dir, args.scenario, args.max_run_cost, runner, sleep)
-    runs = plan(args.model or list(DEFAULT_MODELS), args.rounds)
+    runs = plan(args.model or list(DEFAULT_MODELS), args.rounds, args.first_round)
     print(describe(runs, lab, args.budget))
     if not args.run:
         print("\ndry run: nothing was started. Add --run to run it.")

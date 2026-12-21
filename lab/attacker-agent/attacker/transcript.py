@@ -98,6 +98,10 @@ class Transcript:
             # The model wrote a request as text in this step; it was reminded, nothing was sent.
             self._step(event["step"])["text_tool_call"] = True
             self.write()
+        elif kind == "no_tool_call":
+            # The model answered without a tool call; it got the one reminder of the run.
+            self._step(event["step"])["no_tool_call_reminder"] = True
+            self.write()
         elif kind == "stop":
             self.finish(event.get("stop_reason"), event.get("final_text"), event.get("budget"))
 
@@ -114,6 +118,7 @@ class Transcript:
                     "billed_cost_usd": (round(sum(billed), 6) if billed and None not in billed else None),
                     "http_requests": len(requests),
                     "text_tool_calls": sum(1 for s in self.data["steps"] if s.get("text_tool_call")),
+                    "no_tool_call_reminders": sum(1 for s in self.data["steps"] if s.get("no_tool_call_reminder")),
                     "http_refused": sum(1 for h in requests if (h.get("error") or "").startswith("refused:"))},
         )
         self.write()

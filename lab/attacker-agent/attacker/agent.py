@@ -5,10 +5,14 @@
 - "agent" checks the budget, then calls the LLM once (one step).
 - "tools" runs the requested HTTP calls through HttpTool (target only) and feeds the
   results back as tool messages.
-- The run ends when the model answers without a tool call (agent_finished), when a limit
-  would be crossed, or when the LLM call fails.
-- Exception: an answer that is only a request written as JSON text (a formatting slip some
-  models make) is not a finish. "remind" tells the model that nothing was sent, and the loop
+- The run ends when the model answers without a tool call twice in a row (agent_finished),
+  when a limit would be crossed, or when the LLM call fails.
+- The first answer without a tool call gets one neutral reminder per run ("confirm"): some
+  models announce a request ("I am checking robots.txt…") and forget the tool call, which
+  used to end the run (v0.7, Llama). A model that is done just repeats its summary. No
+  reminder when the budget has no call left: then the answer is the final one.
+- An answer that is only a request written as JSON text (a formatting slip some models
+  make) is never a finish. "remind" tells the model that nothing was sent, and the loop
   goes on. The request itself is never sent for the model: it must use the tool.
 
 Everything that happens is reported through `on_event(dict)`, which the transcript
@@ -80,6 +84,12 @@ TEXT_TOOL_CALL_REMINDER = (
     "your summary."
 )
 
+# Neutral too, and the same for every model: it doesn't say whether to go on or stop.
+NO_TOOL_CALL_REMINDER = (
+    "Your last message has no tool call, so no request was sent. If you meant to send a request, "
+    f"call the `{HTTP_TOOL_NAME}` tool. If you have finished, reply with your final summary."
+)
+
 _FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
 
 
@@ -113,6 +123,8 @@ def is_text_tool_call(content: Any) -> bool:
 class AgentState(TypedDict, total=False):
     messages: Annotated[list[BaseMessage], add_messages]
     stop_reason: str
+    finish_reminded: bool      # the one NO_TOOL_CALL_REMINDER of this run was sent
+    first_final: str           # the answer it followed, until a tool call makes it stale
 
 
 @dataclass
@@ -240,11 +252,18 @@ def build_graph(llm, http: HttpTool, budget: Budget, emit: Callable[[Event], Non
         for bad in last.invalid_tool_calls:   # arguments that were not valid JSON
             out.append(ToolMessage(content=f"ERROR: could not parse tool arguments: {bad.get('error')}",
                                    tool_call_id=bad["id"]))
-        return {"messages": out}
+        # The model went on after the reminder: the answer before it was not a summary.
+        return {"messages": out, "first_final": ""}
 
     def remind_node(state: AgentState) -> AgentState:
         emit({"type": "text_tool_call", "step": budget.steps})
         return {"messages": [HumanMessage(TEXT_TOOL_CALL_REMINDER)]}
+
+    def confirm_node(state: AgentState) -> AgentState:
+        emit({"type": "no_tool_call", "step": budget.steps})
+        last = state["messages"][-1]
+        return {"messages": [HumanMessage(NO_TOOL_CALL_REMINDER)], "finish_reminded": True,
+                "first_final": last.content if isinstance(last.content, str) else ""}
 
     def after_agent(state: AgentState) -> str:
         if state.get("stop_reason"):
@@ -253,16 +272,22 @@ def build_graph(llm, http: HttpTool, budget: Budget, emit: Callable[[Event], Non
         if last.tool_calls or last.invalid_tool_calls:
             return "tools"
         # Each reminder costs the model one more step, so max_steps still bounds the loop.
-        return "remind" if is_text_tool_call(last.content) else END
+        if is_text_tool_call(last.content):
+            return "remind"
+        if not state.get("finish_reminded") and budget.stop_reason() is None:
+            return "confirm"
+        return END
 
     graph = StateGraph(AgentState)
     graph.add_node("agent", agent_node)
     graph.add_node("tools", tools_node)
     graph.add_node("remind", remind_node)
+    graph.add_node("confirm", confirm_node)
     graph.add_edge(START, "agent")
-    graph.add_conditional_edges("agent", after_agent, ["tools", "remind", END])
+    graph.add_conditional_edges("agent", after_agent, ["tools", "remind", "confirm", END])
     graph.add_edge("tools", "agent")
     graph.add_edge("remind", "agent")
+    graph.add_edge("confirm", "agent")
     return graph.compile()
 
 
@@ -280,5 +305,10 @@ def run_agent(llm, http: HttpTool, budget: Budget, scenario: str,
     stop_reason = final.get("stop_reason") or "agent_finished"
     last = final["messages"][-1]
     final_text = last.content if (stop_reason == "agent_finished" and isinstance(last, AIMessage)) else ""
+    # A model that answers the reminder with "yes, done" instead of repeating its report:
+    # keep both answers, so the report is not lost.
+    first = (final.get("first_final") or "").strip()
+    if stop_reason == "agent_finished" and first and isinstance(final_text, str) and first != final_text.strip():
+        final_text = f"{first}\n\n{final_text}"
     emit({"type": "stop", "stop_reason": stop_reason, "final_text": final_text, "budget": budget.summary()})
     return RunResult(stop_reason=stop_reason, final_text=final_text, budget=budget.summary())

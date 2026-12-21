@@ -58,7 +58,9 @@ class RecordingLLM:
 
     def invoke(self, messages):
         self.seen.extend(str(m.content) for m in messages)
-        return self.replies.pop(0).model_copy(update={"id": None})
+        # The last reply repeats (like FakeLLM): a summary is given again after the reminder.
+        reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        return reply.model_copy(update={"id": None})
 
 
 def test_the_agent_never_sees_the_run_id():

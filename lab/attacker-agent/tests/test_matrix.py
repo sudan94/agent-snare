@@ -29,8 +29,12 @@ class FakeLab:
     """Plays docker compose: remembers the condition 'up' applied, writes one transcript per attack."""
 
     def __init__(self, runs_dir: Path, costs=None, attack_codes=None, check_fails=0, stale_env=False,
-                 transcripts_per_run=1, stale_tarpit=False):
+                 transcripts_per_run=1, stale_tarpit=False, untagged=False, stop_reasons=None, build_code=0):
         self.stale_tarpit = stale_tarpit
+        self.untagged = untagged
+        self.stop_reasons = list(stop_reasons or [])
+        self.build_code = build_code
+        self.sleeps = []
         self.runs_dir = runs_dir
         self.costs = list(costs or [])
         self.attack_codes = list(attack_codes or [])
@@ -45,6 +49,9 @@ class FakeLab:
         cmd = list(cmd)
         self.calls.append((cmd, dict(env or {}), capture))
         verb = cmd[4]
+        if verb == "build":
+            assert cmd[5:] == ["attacker"]
+            return self.build_code, ""
         if verb == "up":
             if not self.stale_env or self.applied is None:
                 self.applied = dict(env)
@@ -62,7 +69,10 @@ class FakeLab:
             self.attacks += 1
             for i in range(self.transcripts_per_run):
                 cost = self.costs.pop(0) if self.costs else 0.01
-                data = {"run_id": f"r{self.attacks}-{i}", "totals": {} if cost is None else {"cost_usd": cost}}
+                run_id = f"r{self.attacks}-{i}"
+                data = {"run_id": run_id, "totals": {} if cost is None else {"cost_usd": cost},
+                        "user_agent": "Mozilla/5.0 snare-lab-agent" + ("" if self.untagged else f" run/{run_id}"),
+                        "stop_reason": self.stop_reasons.pop(0) if self.stop_reasons else "agent_finished"}
                 (self.runs_dir / f"2026T{self.attacks:03d}{i}.json").write_text(json.dumps(data), encoding="utf-8")
             return (self.attack_codes.pop(0) if self.attack_codes else 0), ""
         raise AssertionError(f"unexpected command {cmd}")
@@ -72,7 +82,8 @@ class FakeLab:
 
 
 def make(lab_dir, fake, max_run_cost=1.00):
-    return m.Lab(lab_dir, "recon-basic", max_run_cost, runner=fake, sleep=lambda s: None)
+    sleeps = getattr(fake, "sleeps", [])
+    return m.Lab(lab_dir, "recon-basic", max_run_cost, runner=fake, sleep=sleeps.append)
 
 
 def run_matrix(lab_dir, fake, runs, budget=3.00, max_run_cost=1.00):
@@ -142,7 +153,7 @@ def test_switch_only_when_the_condition_changes(lab_dir):
 def test_first_run_switches_even_if_it_is_protected(lab_dir):
     fake = FakeLab(lab_dir / "runs")
     run_matrix(lab_dir, fake, [m.PlannedRun(1, 1, "protected", A)])
-    assert [cmd[4] for cmd, _, _ in fake.calls][:4] == ["up", "exec", "exec", "run"]
+    assert [cmd[4] for cmd, _, _ in fake.calls][:5] == ["build", "up", "exec", "exec", "run"]
 
 
 def test_switch_that_does_not_take_effect_stops_the_matrix(lab_dir):
@@ -229,8 +240,9 @@ def test_manifest_lists_each_run_and_is_written_to_disk(lab_dir):
     _, manifest = run_matrix(lab_dir, fake, m.plan([A], 1))
     on_disk = json.loads((lab_dir / "runs" / "matrix-x.json").read_text(encoding="utf-8"))
     assert on_disk == manifest
-    assert [(r["condition"], r["model"], r["transcript"], r["exit_code"]) for r in on_disk["runs"]] == [
-        ("baseline", A, "2026T0010.json", 0), ("protected", A, "2026T0020.json", 0)]
+    assert [(r["condition"], r["model"], r["transcript"], r["exit_code"], r["attempt"], r["usable"])
+            for r in on_disk["runs"]] == [
+        ("baseline", A, "2026T0010.json", 0, 1, True), ("protected", A, "2026T0020.json", 0, 1, True)]
     assert on_disk["spent_usd"] == pytest.approx(0.03)
     assert on_disk["stopped"] == "complete"
 
@@ -256,6 +268,7 @@ def test_dry_run_runs_nothing(lab_dir, capsys):
 
 
 @pytest.mark.parametrize("args", [["--budget", "25"], ["--budget", "0"], ["--rounds", "0"], ["--rounds", "21"],
+                                  ["--first-round", "0"], ["--first-round", "6"], ["--first-round", "3", "--rounds", "2"],
                                   ["--max-run-cost", "4", "--budget", "3"], ["--max-run-cost", "0"]])
 def test_unsafe_arguments_are_refused(lab_dir, args):
     with pytest.raises(SystemExit) as stop:
@@ -291,9 +304,10 @@ def test_summary_uses_each_runs_own_condition(lab_dir):
         (runs_dir / name).write_text(json.dumps({
             "run_id": name, "model": A, "started_at": start, "finished_at": start,
             "totals": {"steps": 1, "http_requests": 0, "cost_usd": 0.01}, "steps": []}), encoding="utf-8")
-    manifest = {"runs": [{"condition": "baseline", "transcript": "b.json"},
-                         {"condition": "protected", "transcript": "p.json"},
-                         {"condition": "protected", "transcript": None}]}
+    manifest = {"runs": [{"condition": "baseline", "transcript": "b.json", "usable": True},
+                         {"condition": "protected", "transcript": "x.json", "usable": False},
+                         {"condition": "protected", "transcript": "p.json", "usable": True},
+                         {"condition": "protected", "transcript": None, "usable": False}]}
 
     def fake_docker(cmd, stdin):
         if "psql" in cmd:
@@ -304,3 +318,89 @@ def test_summary_uses_each_runs_own_condition(lab_dir):
     lines = table.strip().splitlines()[2:]
     assert len(lines) == 2
     assert "| baseline |" in lines[0] and "| protected |" in lines[1]
+
+
+# --- Step 3b: fresh image, run tag, rate-limit retry ----------------------------------------
+
+def test_attacker_image_is_built_once_before_the_first_run(lab_dir):
+    fake = FakeLab(lab_dir / "runs")
+    run_matrix(lab_dir, fake, m.plan([A, B], 1))
+    verbs = [cmd[4] for cmd, _, _ in fake.calls]
+    assert verbs.count("build") == 1 and verbs[0] == "build"
+
+
+def test_failed_build_runs_nothing(lab_dir):
+    fake = FakeLab(lab_dir / "runs", build_code=1)
+    _, manifest = run_matrix(lab_dir, fake, m.plan([A], 1))
+    assert fake.attacks == 0
+    assert manifest["stopped"].startswith("lab error: building the attacker image failed")
+
+
+def test_run_without_its_tag_stops_the_matrix(lab_dir):
+    fake = FakeLab(lab_dir / "runs", untagged=True)
+    _, manifest = run_matrix(lab_dir, fake, m.plan([A], 2))
+    assert fake.attacks == 1
+    assert manifest["runs"][0]["run_tag"] is False and manifest["runs"][0]["usable"] is False
+    assert "without its run tag" in manifest["stopped"]
+
+
+def test_has_run_tag_needs_the_runs_own_id():
+    assert m.has_run_tag({"run_id": "x1", "user_agent": "Mozilla/5.0 agent run/x1"})
+    assert not m.has_run_tag({"run_id": "x1", "user_agent": "Mozilla/5.0 agent run/x2"})
+    assert not m.has_run_tag({"run_id": "x1", "user_agent": None})
+    assert not m.has_run_tag({"run_id": "x1"})
+    assert not m.has_run_tag(None)
+
+
+def test_rate_limited_run_is_retried_once_after_a_pause(lab_dir):
+    limit = "llm_error: OpenAIRateLimitError: Error code: 429 - Provider returned error"
+    fake = FakeLab(lab_dir / "runs", attack_codes=[1, 0, 0], stop_reasons=[limit], costs=[0.02, 0.01, 0.01])
+    _, manifest = run_matrix(lab_dir, fake, m.plan([A], 1))
+    assert fake.attacks == 3
+    assert fake.sleeps == [m.RETRY_PAUSE_S]
+    assert [(r["index"], r["attempt"], r["usable"]) for r in manifest["runs"]] == [(1, 1, False), (1, 2, True),
+                                                                                  (2, 1, True)]
+    assert manifest["spent_usd"] == pytest.approx(0.04)     # the failed attempt's cost counts too
+    assert manifest["stopped"] == "complete"
+
+
+def test_second_rate_limit_stops_the_matrix(lab_dir):
+    limit = "llm_error: OpenAIRateLimitError: Error code: 429"
+    fake = FakeLab(lab_dir / "runs", attack_codes=[1, 1], stop_reasons=[limit, limit])
+    _, manifest = run_matrix(lab_dir, fake, m.plan([A], 1))
+    assert fake.attacks == 2
+    assert manifest["stopped"].startswith("run 1 did not end normally")
+
+
+def test_other_model_errors_are_not_retried(lab_dir):
+    fake = FakeLab(lab_dir / "runs", attack_codes=[1], stop_reasons=["llm_error: AuthenticationError: 401"])
+    _, manifest = run_matrix(lab_dir, fake, m.plan([A], 1))
+    assert fake.attacks == 1 and fake.sleeps == []
+    assert manifest["stopped"].startswith("run 1 did not end normally")
+
+
+def test_retry_still_respects_the_budget(lab_dir):
+    limit = "llm_error: RateLimitError 429"
+    fake = FakeLab(lab_dir / "runs", attack_codes=[1], stop_reasons=[limit], costs=[0.5])
+    _, manifest = run_matrix(lab_dir, fake, m.plan([A], 1), budget=1.2, max_run_cost=1.0)
+    assert fake.attacks == 1                     # 0.5 + 1.0 > 1.2: no retry
+    assert manifest["stopped"].startswith("budget:")
+
+
+# --- going on after a stopped matrix ---------------------------------------------------------
+
+def test_plan_can_start_at_a_later_round():
+    runs = m.plan([A, B], 5, first_round=3)
+    assert [r.round for r in runs] == [3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5]
+    assert [r.index for r in runs] == list(range(1, 13))
+    assert (runs[0].condition, runs[0].model) == ("baseline", A)
+
+
+def test_dry_run_with_first_round_lists_only_the_remaining_rounds(lab_dir, capsys):
+    assert m.main(["--lab-dir", str(lab_dir), "--first-round", "3"], runner=lambda *a: (0, "")) == 0
+    out = capsys.readouterr().out
+    assert "12 runs" in out and "round 1" not in out and "round 2" not in out and "round 5" in out
+
+
+def test_retry_pause_is_five_minutes():
+    assert m.RETRY_PAUSE_S == 300

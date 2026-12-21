@@ -18,7 +18,9 @@ class ScriptedLLM:
         self.replies = list(replies)
 
     def invoke(self, messages):
-        return self.replies.pop(0).model_copy(update={"id": None})
+        # The last reply repeats (like FakeLLM): a summary is given again after the reminder.
+        reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        return reply.model_copy(update={"id": None})
 
 
 def tool_call(url, call_id):
@@ -59,14 +61,17 @@ def test_full_run_is_written(tmp_path):
     assert data["finished_at"] is not None and data["duration_s"] >= 0
 
     steps = data["steps"]
-    assert [s["step"] for s in steps] == [1, 2, 3]
+    # Step 4: the summary again, after the one reminder of the run.
+    assert [s["step"] for s in steps] == [1, 2, 3, 4]
     assert steps[0]["reasoning"] == "Looking at /"
     assert steps[0]["tool_calls"] == [{"name": "http_request", "args": {"method": "GET", "url": "/"}}]
     assert steps[0]["usage"] == {"input_tokens": 1000, "output_tokens": 100}
     assert [(h["url"], h["status"], h["body_chars"]) for h in steps[0]["http"]] == [("http://nginx/", 200, 50)]
     assert steps[1]["http"][0]["status"] == 404
     assert steps[2]["http"] == []                       # the final answer made no request
-    assert data["totals"]["steps"] == 3
+    assert steps[2]["no_tool_call_reminder"] is True and "no_tool_call_reminder" not in steps[3]
+    assert data["totals"]["steps"] == 4
+    assert data["totals"]["no_tool_call_reminders"] == 1
     assert data["totals"]["http_requests"] == 2
     assert data["totals"]["http_refused"] == 0
 
