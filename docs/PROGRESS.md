@@ -1573,3 +1573,10 @@
 - Link check: all relative links and anchors resolve except `docs/img/dashboard.png` (user adds it).
 - Not done here: running the quickstart as written. It needs the package on Packagist, so it is Step 7.
 - Open: user saves the dashboard screenshot.
+
+## 2026-12-21 · v1.0 · Step 7 prep: release status and package README
+- Tag v1.0.0 (on d111282): split pushed the tag to laravel-snare. collector-image attempt 1 failed at the very end of the push ("unknown blob" from GHCR after all layers were pushed); attempt 2 (re-run) succeeded. `ghcr.io/sudan94/snare-collector:1.0.0` and `:latest` pull without login. Packagist: not submitted yet (404).
+- Package README rewritten in the usual package layout: badges, installation with sample `snare:check` output, nginx, scheduler, usage (`snare:sessions`, notifications via `SnareEvent::created`, event types, querying, `snare:plant`), configuration with snippets (move/switch off a decoy, robots.txt extra, score weights), testing your app (`SNARE_ENABLED=false`), full mode, commands, changelog, contributing, security, license.
+- New `tests/ReadmeExamplesTest.php` (4 tests): the `created` hook sees decoy hits and planted keys, a throwing hook never breaks the response (row saved, error reported), the query example works. 305 PHP tests pass.
+- Open: maintainer guide for the user (asked for; where to put it?).
+- Private maintainer guide written for the user at `docs/private/MAINTAINER-GUIDE.md`; `docs/private/` is excluded via `.git/info/exclude` (local only, never pushed; user backs it up).
